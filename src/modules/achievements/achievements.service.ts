@@ -12,28 +12,17 @@ import { Appwrite } from 'src/infra/appwrite/appwrite.provider';
 import { TransactionService } from 'src/infra/appwrite/transaction.service';
 import { OutboxService } from 'src/infra/events/outbox.service';
 import { JSDOM } from 'jsdom';
+import {
+  BADGE_COPY,
+  BADGE_UNLOCKED_NOTIFICATION,
+  BADGES,
+  isProgressBadge,
+  type Badge,
+} from './badge-catalog';
 type Row = Models.Row & { [key: string]: any };
 const DB = 'app';
-const BADGES = {
-  soulslike_3: { threshold: 3, amount: 30 },
-  reviews_5: { threshold: 5, amount: 25 },
-  sessions_3: { threshold: 3, amount: 20 },
-} as const;
-const BADGE_COPY = {
-  soulslike_3: {
-    name: 'Desbravador de Soulslike',
-    description: 'Conclua 3 jogos classificados como Soulslike.',
-  },
-  reviews_5: {
-    name: 'Crítico Ativo',
-    description: 'Escreva 5 reviews com mais de 300 caracteres visíveis.',
-  },
-  sessions_3: {
-    name: 'Líder de Esquadrão',
-    description: 'Crie e conclua 3 Jogatinas.',
-  },
-} as const;
-type Badge = keyof typeof BADGES;
+/** Máximo de insígnias na vitrine do perfil (a coluna aceita um array de strings). */
+const SHOWCASE_LIMIT = 4;
 function visibleReviewLength(content: unknown): number {
   if (typeof content !== 'string') return 0;
   const fragment = JSDOM.fragment(content);
@@ -199,15 +188,42 @@ export class AchievementsService implements OnModuleInit {
   }
   async getShowcase(profileId: string) {
     const profile = await this.profile(profileId);
-    const unlocked = new Set(
-      (await this.listBadges(profileId)).map((x) => x.badgeId),
+    const unlocked = await this.listBadges(profileId);
+    const unlockedIds = new Set(unlocked.map((x) => x.badgeId));
+    const badges = (profile.showcaseBadges ?? []).filter((id: string) =>
+      unlockedIds.has(id),
     );
-    return {
-      profileId,
-      badges: (profile.showcaseBadges ?? []).filter((id: string) =>
-        unlocked.has(id),
-      ),
-    };
+    return { profileId, badges, items: this.describe(badges, unlocked) };
+  }
+  /** Nome e descrição das insígnias da vitrine, na ordem escolhida. */
+  private describe(
+    badges: string[],
+    unlocked: { badgeId: string; unlockedAt: string; number: number | null }[],
+  ) {
+    const byId = new Map(unlocked.map((badge) => [badge.badgeId, badge]));
+    return badges.flatMap((id) => {
+      const badge = byId.get(id);
+      if (!badge) return [];
+      if (id === 'founder')
+        return [
+          {
+            id,
+            name: `Fundador #${String(badge.number).padStart(4, '0')}`,
+            description: 'Fez parte da fundação do Zetho.',
+            unlockedAt: badge.unlockedAt,
+            number: badge.number,
+          },
+        ];
+      if (!isProgressBadge(id)) return [];
+      return [
+        {
+          id,
+          ...BADGE_COPY[id],
+          unlockedAt: badge.unlockedAt,
+          number: null as number | null,
+        },
+      ];
+    });
   }
   async setShowcase(userId: string, profileId: string, badges: string[]) {
     const profile = await this.profile(profileId);
@@ -215,16 +231,15 @@ export class AchievementsService implements OnModuleInit {
       throw new ForbiddenException('Perfil não pertence ao usuário');
     if (
       !Array.isArray(badges) ||
-      badges.length > 3 ||
+      badges.length > SHOWCASE_LIMIT ||
       new Set(badges).size !== badges.length ||
       badges.some(
-        (x) => typeof x !== 'string' || (!(x in BADGES) && x !== 'founder'),
+        (x) => typeof x !== 'string' || (!isProgressBadge(x) && x !== 'founder'),
       )
     )
       throw new BadRequestException('Vitrine inválida');
-    const unlocked = new Set(
-      (await this.listBadges(profileId)).map((x) => x.badgeId),
-    );
+    const unlockedBadges = await this.listBadges(profileId);
+    const unlocked = new Set(unlockedBadges.map((x) => x.badgeId));
     if (badges.some((x) => !unlocked.has(x)))
       throw new BadRequestException('Medalha não desbloqueada');
     await this.db.updateRow({
@@ -233,7 +248,11 @@ export class AchievementsService implements OnModuleInit {
       rowId: profileId,
       data: { showcaseBadges: badges },
     });
-    return { profileId, badges };
+    return {
+      profileId,
+      badges,
+      items: this.describe(badges, unlockedBadges),
+    };
   }
   private async countProgress(
     profile: Row,
@@ -322,6 +341,23 @@ export class AchievementsService implements OnModuleInit {
               data: { column: 'zcoinBalance', value: BADGES[badgeId].amount },
             },
           ],
+        });
+        // Celebração: aviso no app criado na mesma transação da insígnia, com
+        // id derivado dela. Reprocessar o evento colide (409) e não duplica.
+        await this.db.createRow({
+          databaseId: DB,
+          tableId: 'notifications',
+          rowId: stableId('badge_notification', id),
+          data: {
+            recipientProfileId: profile.$id,
+            senderProfileId: profile.$id,
+            type: BADGE_UNLOCKED_NOTIFICATION,
+            title: `Insígnia desbloqueada: ${BADGE_COPY[badgeId].name}`,
+            body: `Você ganhou +${BADGES[badgeId].amount} Z-Coins. Veja suas conquistas.`,
+            entityId: badgeId,
+            read: false,
+          },
+          transactionId: txId,
         });
       });
     } catch (error) {

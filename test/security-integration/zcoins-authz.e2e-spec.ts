@@ -69,9 +69,9 @@ class SessionGuardStub implements CanActivate {
 describe('ZCoins authorization contract (e2e)', () => {
   let app: INestApplication;
   const zCoinsService = {
-    applyInput: jest.fn(),
+    claimClientReward: jest.fn(),
     applyOutput: jest.fn(),
-    getWeeklyLeaderboard: jest.fn(),
+    listTransactions: jest.fn(),
   };
   const rankingService = {
     getWeeklyZCoinsLeaderboard: jest.fn(),
@@ -115,7 +115,7 @@ describe('ZCoins authorization contract (e2e)', () => {
       .send({ reason: 'daily_login' })
       .expect(401);
 
-    expect(zCoinsService.applyInput).not.toHaveBeenCalled();
+    expect(zCoinsService.claimClientReward).not.toHaveBeenCalled();
   });
 
   it('returns explicit 403 when authenticated caller lacks required role', async () => {
@@ -129,28 +129,62 @@ describe('ZCoins authorization contract (e2e)', () => {
   });
 
   it('binds actor identity to authenticated session and ignores body userId', async () => {
-    zCoinsService.applyInput.mockResolvedValue({ success: true });
+    zCoinsService.claimClientReward.mockResolvedValue({ credited: true });
 
     await request(app.getHttpServer())
       .post('/zcoins/input')
       .set('authorization', 'Bearer regular-user')
       .send({
         userId: 'spoofed-user-id',
-        reason: 'daily_login',
+        reason: 'create_list',
+        targetId: 'list-1',
         bonusId: 'bonus-1',
       })
       .expect(201);
 
-    expect(zCoinsService.applyInput).toHaveBeenCalledWith(
+    expect(zCoinsService.claimClientReward).toHaveBeenCalledWith(
       'session-user-1',
-      'daily_login',
-      'bonus-1',
+      'create_list',
+      'list-1',
     );
-    expect(zCoinsService.applyInput).not.toHaveBeenCalledWith(
+    expect(zCoinsService.claimClientReward).not.toHaveBeenCalledWith(
       'spoofed-user-id',
       expect.anything(),
       expect.anything(),
     );
+  });
+
+  it('keeps accepting the legacy daily login body without a target', async () => {
+    zCoinsService.claimClientReward.mockResolvedValue({ credited: true });
+
+    await request(app.getHttpServer())
+      .post('/zcoins/input')
+      .set('authorization', 'Bearer regular-user')
+      .send({ reason: 'daily_login' })
+      .expect(201);
+
+    expect(zCoinsService.claimClientReward).toHaveBeenCalledWith(
+      'session-user-1',
+      'daily_login',
+      undefined,
+    );
+  });
+
+  it('rejects malformed reward requests before reaching the service', async () => {
+    for (const body of [
+      {},
+      { reason: 42 },
+      { reason: 'create_list', targetId: '../lists' },
+      { reason: 'create_list', targetId: 'x'.repeat(37) },
+    ]) {
+      await request(app.getHttpServer())
+        .post('/zcoins/input')
+        .set('authorization', 'Bearer regular-user')
+        .send(body)
+        .expect(400);
+    }
+
+    expect(zCoinsService.claimClientReward).not.toHaveBeenCalled();
   });
 
   it('returns deterministic denial payload semantics for auth failures', async () => {
@@ -164,5 +198,49 @@ describe('ZCoins authorization contract (e2e)', () => {
       message: expect.any(String),
       error: 'Unauthorized',
     });
+  });
+
+  it('requires a session for the statement and reads only the session user', async () => {
+    await request(app.getHttpServer())
+      .get('/zcoins/me/transactions')
+      .expect(401);
+    expect(zCoinsService.listTransactions).not.toHaveBeenCalled();
+
+    zCoinsService.listTransactions.mockResolvedValue({
+      items: [],
+      nextCursor: null,
+    });
+    const response = await request(app.getHttpServer())
+      .get('/zcoins/me/transactions?limit=10&cursor=row-1&userId=spoofed')
+      .set('authorization', 'Bearer regular-user')
+      .expect(200);
+
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(zCoinsService.listTransactions).toHaveBeenCalledWith(
+      'session-user-1',
+      { limit: 10, cursor: 'row-1' },
+    );
+  });
+
+  it('rejects malformed statement pages', async () => {
+    for (const query of ['limit=0', 'limit=51', 'cursor=../x']) {
+      await request(app.getHttpServer())
+        .get(`/zcoins/me/transactions?${query}`)
+        .set('authorization', 'Bearer regular-user')
+        .expect(400);
+    }
+    expect(zCoinsService.listTransactions).not.toHaveBeenCalled();
+  });
+
+  it('serves the earning rules publicly', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/zcoins/rules')
+      .expect(200);
+
+    expect(response.body.rules).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ reason: 'friend_joined', amount: 30 }),
+      ]),
+    );
   });
 });

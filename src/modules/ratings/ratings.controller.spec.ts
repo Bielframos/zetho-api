@@ -2,6 +2,11 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { RatingsController } from './ratings.controller';
 import { RatingsFeedQueryDto } from './ratings.dto';
+import { NO_HIDDEN_PROFILES } from '../safety/user-blocks.service';
+
+const noBlocks = {
+  hiddenForUser: jest.fn().mockResolvedValue(NO_HIDDEN_PROFILES),
+} as any;
 
 describe('Ratings feed controller contract', () => {
   it('applies the pagination defaults', async () => {
@@ -44,13 +49,13 @@ describe('Ratings feed controller contract', () => {
     const ratingsService = {
       getRatingsFeed: jest.fn().mockResolvedValue(response),
     };
-    const controller = new RatingsController(ratingsService as any);
+    const controller = new RatingsController(ratingsService as any, noBlocks);
     const query = plainToInstance(RatingsFeedQueryDto, {
       page: '3',
       pageSize: '24',
     });
 
-    await expect(controller.getRatingsFeed(query)).resolves.toBe(response);
+    await expect(controller.getRatingsFeed({ user: null }, query)).resolves.toBe(response);
     expect(ratingsService.getRatingsFeed).toHaveBeenCalledWith(3, 24);
   });
 
@@ -58,9 +63,9 @@ describe('Ratings feed controller contract', () => {
     const ratingsService = {
       getRatingsFeed: jest.fn().mockResolvedValue({ items: [] }),
     };
-    const controller = new RatingsController(ratingsService as any);
+    const controller = new RatingsController(ratingsService as any, noBlocks);
 
-    await controller.getRatingsFeed(new RatingsFeedQueryDto());
+    await controller.getRatingsFeed({ user: null }, new RatingsFeedQueryDto());
 
     expect(ratingsService.getRatingsFeed).toHaveBeenCalledWith(1, 12);
   });

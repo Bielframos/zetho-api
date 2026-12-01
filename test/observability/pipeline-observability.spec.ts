@@ -108,7 +108,6 @@ describe('Pipeline observability contract', () => {
       mockTransactionService as any,
     );
     zCoinsService = new ZCoinsService(
-      cache,
       mockAppwrite,
       loggerContext,
       mockTransactionService as any,

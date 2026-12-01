@@ -117,6 +117,9 @@ describe('GameplaySessionsService', () => {
   let service: GameplaySessionsService;
   let outbox: { enqueueImmediate: jest.Mock };
   let transactionChain: Promise<void>;
+  /** Pares bloqueados em qualquer sentido, como `a|b`. */
+  let blockedPairs: Set<string>;
+  let blocks: any;
 
   const future = new Date(Date.now() + 86_400_000).toISOString();
   const host = {
@@ -166,13 +169,39 @@ describe('GameplaySessionsService', () => {
       tablesDB,
       messaging: { createEmail: jest.fn().mockResolvedValue({}) },
     };
+    blockedPairs = new Set();
+    const isBlockedBetween = async (a?: string | null, b?: string | null) =>
+      blockedPairs.has(`${a}|${b}`) || blockedPairs.has(`${b}|${a}`);
+    blocks = {
+      isBlockedBetween: jest.fn(isBlockedBetween),
+      assertCanInteract: jest.fn(
+        async (a: string, b: string, message: string) => {
+          if (await isBlockedBetween(a, b))
+            throw new ForbiddenException(message);
+        },
+      ),
+      hiddenForProfile: jest.fn(async (profileId: string) => {
+        const ids = [...blockedPairs]
+          .map((pair) => pair.split('|'))
+          .filter((pair) => pair.includes(profileId))
+          .map(([a, b]) => (a === profileId ? b : a));
+        return {
+          profileIds: new Set(ids),
+          fingerprints: new Set(),
+          isEmpty: ids.length === 0,
+          hidesProfile: (id?: string | null) => !!id && ids.includes(id),
+          hidesFingerprint: () => false,
+        };
+      }),
+    };
     service = new GameplaySessionsService(
       appwrite as never,
       new EmailTemplateService(),
       outbox as never,
       transactions as never,
       new GameplaySessionQueriesService(appwrite as never),
-      new GameplaySessionNotificationsService(appwrite as never),
+      new GameplaySessionNotificationsService(appwrite as never, blocks),
+      blocks,
     );
   });
 
@@ -642,5 +671,40 @@ describe('GameplaySessionsService', () => {
     );
     const participantMutations = tablesDB.transactionMutations.filter(Boolean);
     expect(participantMutations.length).toBeGreaterThan(1);
+  });
+  describe('com bloqueio entre perfis', () => {
+    it('ignora o convite para quem bloqueou o host, sem avisar ninguém', async () => {
+      const session = await createSession('closed');
+      blockedPairs.add(`${guest.$id}|${host.$id}`);
+      const result = await service.inviteParticipants('host-user', session.$id, {
+        invitedProfileIds: [guest.$id, other.$id],
+      });
+      expect(result.invited.map((p: any) => p.profileId)).toEqual([other.$id]);
+      expect(
+        (tablesDB.tables.get('notifications') ?? []).map(
+          (n) => n.recipientProfileId,
+        ),
+      ).toEqual([other.$id]);
+    });
+
+    it('recusa o pedido de entrada de quem foi bloqueado pelo host', async () => {
+      const session = await createSession();
+      blockedPairs.add(`${host.$id}|${guest.$id}`);
+      await expect(
+        service.requestToJoin('guest-user', session.$id),
+      ).rejects.toThrow(ForbiddenException);
+      expect(participants()).toHaveLength(1);
+    });
+
+    it('esconde avisos de perfis bloqueados e devolve ao desbloquear', async () => {
+      seedNotification({ senderProfileId: other.$id });
+      blockedPairs.add(`${guest.$id}|${other.$id}`);
+      await expect(service.getNotifications('guest-user')).resolves.toEqual(
+        expect.objectContaining({ rows: [] }),
+      );
+      blockedPairs.clear();
+      const restored = await service.getNotifications('guest-user');
+      expect(restored.rows).toHaveLength(1);
+    });
   });
 });

@@ -4,6 +4,7 @@ import { Appwrite } from 'src/infra/appwrite/appwrite.provider';
 import { LoggerContextService } from 'src/common/observability/logger-context.service';
 import { EmailTemplateService } from 'src/modules/notifications/email-template.service';
 import { resolveFrontendOrigin } from 'src/common/utils/frontend-origin';
+import { isNotificationAllowed } from 'src/modules/notifications/notification-preferences';
 
 @Injectable()
 export class CommentNotificationService {
@@ -95,7 +96,13 @@ export class CommentNotificationService {
         // 3. Criar notificação in-app para o autor do comentário pai.
         // O tipo ainda não consta na declaração gerada, então permanece como
         // string local até a próxima regeneração do schema.
-        if (replyProfileId) {
+        // Preferências do autor do comentário pai (categoria Social).
+        const [inAppAllowed, emailAllowed] = await Promise.all([
+          isNotificationAllowed(this.tablesDB, parentProfileId, 'social', 'inApp'),
+          isNotificationAllowed(this.tablesDB, parentProfileId, 'social', 'email'),
+        ]);
+
+        if (replyProfileId && inAppAllowed) {
           const notificationType: string = 'game_comment';
 
           try {
@@ -128,6 +135,13 @@ export class CommentNotificationService {
           return {
             success: true,
             message: 'Perfil pai não possui userId vinculado.',
+          };
+        }
+
+        if (!emailAllowed) {
+          return {
+            success: true,
+            message: 'E-mail de resposta desativado nas preferências.',
           };
         }
 

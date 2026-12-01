@@ -5,6 +5,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -40,4 +41,27 @@ export class CreateEntryCommentDto {
   @IsOptional()
   @IsString()
   parentId?: string;
+}
+
+/** `GET dashboard/trending`: `cursor` vem da resposta anterior (`nextCursor`). */
+export class TrendingFeedQueryDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  page?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  pageSize?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  @Matches(/^[a-f0-9]{12}\.\d{1,4}$/)
+  cursor?: string;
 }

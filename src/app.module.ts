@@ -26,6 +26,7 @@ import { GameRecommenderModule } from './agents/game-recommender/game-recommende
 import { McpModule } from './modules/mcp/mcp.module';
 import { AchievementsModule } from './modules/achievements/achievements.module';
 import { SocialModule } from './modules/social/social.module';
+import { ModerationModule } from './modules/safety/moderation.module';
 
 @Module({
   imports: [
@@ -34,7 +35,15 @@ import { SocialModule } from './modules/social/social.module';
       ttl: Number(process.env.APP_CACHE_TTL ?? 60_000),
       max: Number(process.env.APP_CACHE_MAX ?? 1_000),
     }),
-    ScheduleModule.forRoot(),
+    /**
+     * `SCHEDULER_DISABLED=true` desliga todos os `@Cron`/`@Interval` (outbox,
+     * ranking, lembretes, push, editor...). Serve para rodar uma API de
+     * desenvolvimento contra um Appwrite compartilhado sem disputar a fila
+     * nem os dados com a instância que já executa as rotinas.
+     */
+    ...(process.env.SCHEDULER_DISABLED === 'true'
+      ? []
+      : [ScheduleModule.forRoot()]),
     AppwriteModule,
     EventsModule,
     AiModule,
@@ -55,6 +64,7 @@ import { SocialModule } from './modules/social/social.module';
     GameplaySessionsModule,
     AchievementsModule,
     SocialModule,
+    ModerationModule,
     ListsModule,
     GameRecommenderModule,
 
