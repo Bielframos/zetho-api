@@ -7,6 +7,10 @@ import { ID, Query } from 'node-appwrite';
 import { Appwrite } from 'src/infra/appwrite/appwrite.provider';
 import { TimelineService } from './timeline.service';
 import { OutboxService } from 'src/infra/events/outbox.service';
+import {
+  type HiddenProfiles,
+  UserBlocksService,
+} from 'src/modules/safety/user-blocks.service';
 import { DashboardListsService } from './dashboard-lists.service';
 import { DashboardEntrySocialService } from './dashboard-entry-social.service';
 import {
@@ -39,6 +43,7 @@ export class DashboardService {
     private readonly lists: DashboardListsService,
     private readonly entrySocial: DashboardEntrySocialService,
     private readonly profiles: DashboardProfilesService,
+    private readonly blocks: UserBlocksService,
   ) {}
 
   async getPersonalFeed(
@@ -57,13 +62,33 @@ export class DashboardService {
       return this.getOwnEntryFeed(userId, profile, offset, safePageSize);
     }
 
-    return this.timeline.page(
-      userId,
-      profile.$id,
-      safePage,
-      safePageSize,
-      cursor,
-    );
+    const [feed, hidden] = await Promise.all([
+      this.timeline.page(userId, profile.$id, safePage, safePageSize, cursor),
+      this.blocks.hiddenForProfile(profile.$id),
+    ]);
+    return this.withoutHiddenProfiles(feed, hidden);
+  }
+
+  /**
+   * O bloqueio desfaz o seguir, então o feed já deixa de trazer o bloqueado;
+   * aqui também some o comentário original dele citado na resposta de alguém
+   * que a pessoa segue, e qualquer item que sobre de uma corrida com o seguir.
+   */
+  private withoutHiddenProfiles<T extends { items?: any[] }>(
+    page: T,
+    hidden: HiddenProfiles,
+  ): T {
+    if (hidden.isEmpty || !page.items) return page;
+    return {
+      ...page,
+      items: page.items
+        .filter((item) => !hidden.hidesProfile(item?.userProfile?.$id))
+        .map((item) =>
+          hidden.hidesProfile(item?.parentComment?.userProfile?.$id)
+            ? { ...item, parentComment: null }
+            : item,
+        ),
+    };
   }
 
   private async getOwnEntryFeed(
@@ -188,14 +213,17 @@ export class DashboardService {
       following.rows.map((c) => c.targetProfileId).filter(Boolean),
     );
 
-    const candidateProfiles = await this.profiles.byFingerprints(
-      Array.from(sharedByFingerprint.keys()),
-    );
+    const [candidateProfiles, hidden] = await Promise.all([
+      this.profiles.byFingerprints(Array.from(sharedByFingerprint.keys())),
+      this.blocks.hiddenForProfile(profile.$id),
+    ]);
 
     const items = candidateProfiles
       .filter(
         (candidate) =>
-          candidate.$id !== profile.$id && !followingIds.has(candidate.$id),
+          candidate.$id !== profile.$id &&
+          !followingIds.has(candidate.$id) &&
+          !hidden.hidesProfile(candidate.$id),
       )
       .map((candidate) => ({
         ...candidate,
@@ -303,8 +331,15 @@ export class DashboardService {
     page = 1,
     pageSize = 20,
     parentId?: string,
+    viewerUserId?: string,
   ) {
-    return this.entrySocial.getEntryComments(entryId, page, pageSize, parentId);
+    return this.entrySocial.getEntryComments(
+      entryId,
+      page,
+      pageSize,
+      parentId,
+      viewerUserId,
+    );
   }
 
   async createEntryComment(

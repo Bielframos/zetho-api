@@ -8,13 +8,15 @@ import { Query } from 'node-appwrite';
 import { Appwrite } from 'src/infra/appwrite/appwrite.provider';
 import { SocialController } from './social.controller';
 import { SocialService } from './social.service';
+import { EntryDetailsService } from './entry-details.service';
 import { ForumController } from './forum.controller';
 import { ForumService } from './forum.service';
+import { UserBlocksModule } from '../safety/user-blocks.module';
 @Module({
-  imports: [DashboardModule, WebhookModule],
+  imports: [DashboardModule, WebhookModule, UserBlocksModule],
   controllers: [SocialController, ForumController],
-  providers: [SocialService, ForumService],
-  exports: [SocialService, ForumService],
+  providers: [SocialService, ForumService, EntryDetailsService],
+  exports: [SocialService, ForumService, EntryDetailsService],
 })
 export class SocialModule implements OnModuleInit {
   constructor(

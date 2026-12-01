@@ -186,6 +186,10 @@ export class GazethoService {
       filters.push(Query.contains('relatedGameIds', dto.gameId.trim()));
     }
 
+    if (dto.tag?.trim()) {
+      filters.push(Query.contains('tags', dto.tag.trim()));
+    }
+
     const filterQuery = filters.length > 1 ? Query.and(filters) : filters[0];
 
     const response = await this.tablesDB.listRows({
@@ -380,6 +384,68 @@ export class GazethoService {
       items,
       totalUniqueTags: tagCounter.size,
       limit: safeLimit,
+    };
+  }
+
+  /**
+   * Tags em alta para a faixa pública de `/noticias`: conta as tags das
+   * notícias publicadas mais recentes (janela fixa, custo limitado a duas
+   * consultas) e guarda o resultado por alguns minutos no processo. A versão
+   * completa, que varre o acervo, continua restrita a `gazetho/tags/popular`.
+   */
+  async getPublicPopularTags(limit?: number) {
+    const safeLimit = this.toSafeLimit(limit, 12, 30);
+    const now = Date.now();
+    if (
+      this.publicTagsMemo &&
+      now - this.publicTagsMemo.at < GazethoService.PUBLIC_TAGS_TTL_MS
+    ) {
+      return this.publicTags(this.publicTagsMemo.counts, safeLimit);
+    }
+
+    const counts = new Map<string, number>();
+    const pageSize = 100;
+    for (
+      let offset = 0;
+      offset < GazethoService.PUBLIC_TAGS_WINDOW;
+      offset += pageSize
+    ) {
+      const response = await this.tablesDB.listRows({
+        databaseId: GazethoService.DB_ID,
+        tableId: 'posts',
+        queries: [
+          Query.equal('status', PostsStatus.PUBLISHED),
+          Query.orderDesc('$createdAt'),
+          Query.select(['tags']),
+          Query.limit(pageSize),
+          Query.offset(offset),
+        ],
+      });
+      for (const row of response.rows) {
+        for (const rawTag of (row.tags as string[] | null) ?? []) {
+          const tag = rawTag?.trim();
+          if (tag) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+        }
+      }
+      if (response.rows.length < pageSize) break;
+    }
+
+    this.publicTagsMemo = { at: now, counts };
+    return this.publicTags(counts, safeLimit);
+  }
+
+  private static readonly PUBLIC_TAGS_WINDOW = 200;
+  private static readonly PUBLIC_TAGS_TTL_MS = 5 * 60 * 1000;
+  private publicTagsMemo: { at: number; counts: Map<string, number> } | null =
+    null;
+
+  private publicTags(counts: Map<string, number>, limit: number) {
+    return {
+      items: [...counts.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'pt-BR'))
+        .slice(0, limit)
+        .map(([tag, count]) => ({ tag, count })),
+      limit,
     };
   }
 

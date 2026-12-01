@@ -7,6 +7,8 @@ import { ID, Query } from 'node-appwrite';
 import { Appwrite } from 'src/infra/appwrite/appwrite.provider';
 import { OutboxService } from 'src/infra/events/outbox.service';
 import { DashboardProfilesService } from './dashboard-profiles.service';
+import { LIST_LIKE_NOTIFICATION } from 'src/modules/notifications/notification-kinds';
+import { socialNotificationEvent } from 'src/modules/notifications/social-notifications';
 
 @Injectable()
 export class DashboardListsService {
@@ -261,6 +263,17 @@ export class DashboardListsService {
       type: 'SOCIAL_TIMELINE',
       payload: { table: 'lists', row: updatedList, action: 'update' },
     });
+    // Aviso "curtiu sua lista" pelo outbox; falhar aqui não desfaz a curtida.
+    if (active && tableId === 'list_likes')
+      await this.outbox
+        .enqueueImmediate(
+          socialNotificationEvent({
+            type: LIST_LIKE_NOTIFICATION,
+            actorProfileId: profile.$id,
+            entityId: listId,
+          }),
+        )
+        .catch(() => undefined);
     return {
       listId,
       likedByMe:

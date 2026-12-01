@@ -211,4 +211,56 @@ describe('Registration completion receipts', () => {
     expect(db.createRow).not.toHaveBeenCalled();
     expect(db.createOperations).not.toHaveBeenCalled();
   });
+  it('identifies which registration field needs fixing with a stable code', async () => {
+    const { service, db } = setup();
+    const codeOf = (promise: Promise<unknown>) =>
+      promise.then(
+        () => null,
+        (error: { getResponse?: () => unknown }) => error.getResponse?.(),
+      );
+    expect(await codeOf(service.create(user, 'player', 'invalid'))).toEqual(
+      expect.objectContaining({
+        statusCode: 400,
+        code: 'REGISTRATION_INVITE_INVALID',
+        message: 'Código de convite inválido',
+      }),
+    );
+    expect(await codeOf(service.create(user, 'no spaces!'))).toEqual(
+      expect.objectContaining({ code: 'REGISTRATION_GAMERTAG_INVALID' }),
+    );
+    expect(
+      await codeOf(
+        service.create({ ...user, $id: 'inviter' }, 'player', 'valid'),
+      ),
+    ).toEqual(expect.objectContaining({ code: 'REGISTRATION_INVITE_SELF' }));
+    expect(db.createRow).not.toHaveBeenCalled();
+  });
+  it('refuses a social account without email before touching any profile', async () => {
+    const { service, db } = setup();
+    for (const email of ['', '   ', undefined]) {
+      await expect(
+        service.create({ ...user, email } as Models.User, 'player'),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({
+          code: 'REGISTRATION_EMAIL_REQUIRED',
+        }),
+      });
+    }
+    expect(db.listRows).not.toHaveBeenCalled();
+    expect(db.createRow).not.toHaveBeenCalled();
+  });
+  it('registers a social sign-in account with only a gamertag', async () => {
+    const { service } = setup();
+    const social = {
+      $id: 'oauth-user',
+      email: 'gamer@gmail.com',
+      passwordUpdate: '',
+    } as Models.User;
+    const profile = await service.create(social, 'gamer_one');
+    expect(profile).toMatchObject({
+      userId: 'oauth-user',
+      gamertag: 'gamer_one',
+      registration: { created: true, inviteAccepted: false },
+    });
+  });
 });

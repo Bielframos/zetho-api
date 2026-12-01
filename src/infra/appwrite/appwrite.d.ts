@@ -178,6 +178,11 @@ export type ZEntries = Models.Row & {
   playedPlatform?: string | null;
   completionType?: string | null;
   playtimeMinutes?: number | null;
+  /** Dia civil (meia-noite UTC); leia só `AAAA-MM-DD`. */
+  startedAt?: string | null;
+  /** Dia civil (meia-noite UTC); leia só `AAAA-MM-DD`. */
+  finishedAt?: string | null;
+  replays?: number | null;
   status: ZEntriesStatus | null;
   liked: boolean | null;
   gameId: string;
@@ -271,6 +276,8 @@ export type ListItems = Models.Row & {
   list: Lists;
   game: Games;
   orderKey: string;
+  /** Nota pessoal do dono (listas pessoais); ausente em itens antigos. */
+  note?: string | null;
 };
 
 export type ZEntriesReadOnly = Models.Row & {
@@ -279,6 +286,11 @@ export type ZEntriesReadOnly = Models.Row & {
   playedPlatform?: string | null;
   completionType?: string | null;
   playtimeMinutes?: number | null;
+  /** Dia civil (meia-noite UTC); leia só `AAAA-MM-DD`. */
+  startedAt?: string | null;
+  /** Dia civil (meia-noite UTC); leia só `AAAA-MM-DD`. */
+  finishedAt?: string | null;
+  replays?: number | null;
   status: ZEntriesReadOnlyStatus | null;
   liked: boolean | null;
   gameId: string;
@@ -286,6 +298,13 @@ export type ZEntriesReadOnly = Models.Row & {
   hyped: boolean | null;
   likedEver: boolean | null;
   maxStatusReached: ZEntriesReadOnlyMaxStatusReached | null;
+};
+
+/** Anotação pessoal privada (sem permissão de cliente; só via API). */
+export type ZEntryNotes = Models.Row & {
+  ownerFingerprint: string;
+  gameId: string;
+  note: string;
 };
 
 export type GamePlatforms = Models.Row & {
@@ -307,6 +326,8 @@ export type Avaliaes = Models.Row & {
   voteCount: number;
   votes: RatingVotes[];
   title: string;
+  /** Ausente/nulo em reviews anteriores à marcação: tratar como `false`. */
+  containsSpoilers?: boolean | null;
 };
 
 export type RatingVotes = Models.Row & {
@@ -432,6 +453,8 @@ export type GameplaySessions = Models.Row & {
   confirmedCount: number;
   status: string;
   tags: string[] | null;
+  voiceUrl?: string | null;
+  reminderSentAt?: string | null;
 };
 
 export type GameplaySessionParticipants = Models.Row & {
@@ -451,6 +474,34 @@ export type Notifications = Models.Row & {
   body: string;
   entityId: string | null;
   read: boolean;
+  /** Pessoas agrupadas no aviso social; ausente equivale a 1. */
+  actorCount?: number | null;
+  /** Caminho interno do app gravado na criação (avisos novos). */
+  targetUrl?: string | null;
+};
+
+/**
+ * Preferências de notificação de um perfil (`$id` = id do perfil). Coluna
+ * vazia vale o padrão (ligado).
+ */
+export type NotificationPreferencesRow = Models.Row & {
+  userId: string | null;
+  socialInApp: boolean | null;
+  socialEmail: boolean | null;
+  socialPush: boolean | null;
+  sessionsInApp: boolean | null;
+  sessionsEmail: boolean | null;
+  sessionsPush: boolean | null;
+  releasesInApp: boolean | null;
+  releasesPush: boolean | null;
+  newsEmail: boolean | null;
+};
+
+/** Marcador privado de "já avisei" (idempotência de avisos). */
+export type NotificationReceipts = Models.Row & {
+  kind: string;
+  recipientProfileId: string | null;
+  entityId: string | null;
 };
 
 export type GameAiBriefings = Models.Row & {
@@ -483,4 +534,30 @@ export type GameRecommendations = Models.Row & {
   generatedAt: string | null;
   balance: number | null;
   failureCode: string | null;
+};
+
+export type UserBlocks = Models.Row & {
+  blockerProfileId: string;
+  blockedProfileId: string;
+};
+
+export type ContentReports = Models.Row & {
+  reporterProfileId: string;
+  targetType: 'review' | 'comment' | 'entry_comment' | 'list' | 'profile';
+  targetId: string;
+  targetOwnerProfileId: string | null;
+  reason:
+    | 'spam'
+    | 'harassment'
+    | 'hate'
+    | 'sexual'
+    | 'violence'
+    | 'spoiler'
+    | 'impersonation'
+    | 'other';
+  note: string | null;
+  excerpt: string | null;
+  status: 'open' | 'dismissed' | 'removed' | 'resolved';
+  decidedByUserId: string | null;
+  decidedAt: string | null;
 };

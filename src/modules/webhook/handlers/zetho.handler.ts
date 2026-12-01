@@ -567,6 +567,12 @@ export class ZethoHandler {
       completionType:
         entry.status === 'completed' ? (entry.completionType ?? null) : null,
       playtimeMinutes: entry.playtimeMinutes ?? null,
+      // Diário: eventos gravados antes das colunas existirem não as apagam.
+      ...(entry.startedAt !== undefined ? { startedAt: entry.startedAt } : {}),
+      ...(entry.finishedAt !== undefined
+        ? { finishedAt: entry.finishedAt }
+        : {}),
+      ...(entry.replays !== undefined ? { replays: entry.replays } : {}),
     };
   }
 

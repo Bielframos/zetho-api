@@ -45,6 +45,9 @@ function createService(
   );
 }
 
+const noSubscribers = () =>
+  jest.fn().mockResolvedValue({ total: 0, subscribers: [] });
+
 function createInMemoryCache() {
   const store = new Map<string, string>();
   return {
@@ -63,7 +66,7 @@ describe('NotificationsService', () => {
     };
     const appwrite = {
       tablesDB,
-      messaging: { createEmail },
+      messaging: { createEmail, listSubscribers: noSubscribers() },
     };
     const evolutionService = {
       sendTextMessage: jest.fn(),
@@ -98,13 +101,86 @@ describe('NotificationsService', () => {
     expect(emailBody).not.toContain('zetho.com.br');
   });
 
+  it('leaves out subscribers who turned news emails off', async () => {
+    const createEmail = jest.fn().mockResolvedValue({});
+    const listRows = jest.fn().mockResolvedValue({
+      rows: [{ $id: 'profile-b', userId: 'user-b', newsEmail: false }],
+    });
+    const appwrite = {
+      tablesDB: {
+        getRow: jest.fn().mockResolvedValue({ name: 'Hades II' }),
+        listRows,
+      },
+      messaging: {
+        createEmail,
+        listSubscribers: jest.fn().mockResolvedValue({
+          total: 3,
+          subscribers: [
+            { $id: 's1', userId: 'user-a' },
+            { $id: 's2', userId: 'user-b' },
+            { $id: 's3', userId: 'user-c' },
+          ],
+        }),
+      },
+    };
+    const service = createService(
+      { sendTextMessage: jest.fn(), sendMediaMessage: jest.fn() },
+      appwrite,
+    );
+
+    await service.sendGameSubscriberEmails({
+      postId: 'post-1',
+      relatedGameIds: ['game-1'],
+      slug: 'hades-ii-review',
+      title: 'Hades II chegou',
+      subtitle: '',
+    });
+
+    expect(listRows).toHaveBeenCalledWith(
+      expect.objectContaining({ tableId: 'notification_preferences' }),
+    );
+    expect(createEmail).toHaveBeenCalledTimes(1);
+    const [, , , topics, users] = createEmail.mock.calls[0];
+    expect(topics).toEqual([]);
+    expect(users).toEqual(['user-a', 'user-c']);
+  });
+
+  it('keeps sending to the topic when nobody opted out', async () => {
+    const createEmail = jest.fn().mockResolvedValue({});
+    const appwrite = {
+      tablesDB: {
+        getRow: jest.fn().mockResolvedValue({ name: 'Hades II' }),
+        listRows: jest.fn().mockResolvedValue({ rows: [] }),
+      },
+      messaging: {
+        createEmail,
+        listSubscribers: jest.fn().mockResolvedValue({
+          total: 1,
+          subscribers: [{ $id: 's1', userId: 'user-a' }],
+        }),
+      },
+    };
+    const service = createService(
+      { sendTextMessage: jest.fn(), sendMediaMessage: jest.fn() },
+      appwrite,
+    );
+    await service.sendGameSubscriberEmails({
+      postId: 'post-1',
+      relatedGameIds: ['game-1'],
+      slug: 'hades-ii-review',
+      title: 'Hades II chegou',
+      subtitle: '',
+    });
+    expect(createEmail.mock.calls[0][3]).toEqual(['game_game-1']);
+  });
+
   it('supports legacy media in the subscriber email body when provided', async () => {
     const createEmail = jest.fn().mockResolvedValue({});
     const appwrite = {
       tablesDB: {
         getRow: jest.fn().mockResolvedValue({ name: 'Hades II' }),
       },
-      messaging: { createEmail },
+      messaging: { createEmail, listSubscribers: noSubscribers() },
     };
     const evolutionService = {
       sendTextMessage: jest.fn(),

@@ -170,6 +170,48 @@ describe('ProfileComparisonService', () => {
     expect(result.rows.map((r) => r.game.id)).toEqual(['b']);
   });
 
+  it('returns the same compatibility summary in every view, counting only visible games', async () => {
+    const { service } = fixture({
+      z_entries_read: [
+        ...entries('own', 'a', 'b', 'c', 'hidden', 'solo'),
+        ...entries('peer', 'a', 'b', 'c', 'hidden'),
+      ],
+      ratings: [
+        rating('own', 'a', 4),
+        rating('peer', 'a', 5),
+        rating('own', 'b', 2),
+        rating('peer', 'b', 3.5),
+        rating('own', 'hidden', 1),
+        rating('peer', 'hidden', 5),
+      ],
+      games: [
+        game('a'),
+        game('b'),
+        game('c'),
+        game('solo'),
+        { ...game('hidden'), inaccessible: true },
+      ],
+    });
+    const summaries = await Promise.all(
+      (['common', 'opinions', 'discoveries'] as const).map(async (view) => {
+        const result = await service.compare('user', 'jwt', 'Peer', {
+          ...new ProfileComparisonQuery(),
+          view,
+          limit: 1,
+        });
+        return result.summary;
+      }),
+    );
+    for (const summary of summaries)
+      expect(summary).toEqual({
+        myGames: 5,
+        otherGames: 4,
+        commonGames: 3,
+        commonRated: 2,
+        ratingDifferenceSum: 2.5,
+      });
+  });
+
   it('handles empty libraries and rejects self or unavailable profiles', async () => {
     const { service, tables } = fixture();
     expect(

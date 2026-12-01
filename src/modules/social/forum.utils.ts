@@ -2,8 +2,37 @@ import { extractPlainTextFromHtml } from 'src/common/utils/sanitize-rich-text';
 import { slugify } from 'src/common/utils/slugify';
 
 export const MAX_FORUM_REPLY_DEPTH = 3;
+/**
+ * Limites em caracteres visíveis (texto sem marcação), a mesma unidade do
+ * contador da interface. Devem acompanhar `FORUM_*_MAX_LENGTH` no frontend.
+ */
 export const MAX_FORUM_POST_CONTENT_LENGTH = 8000;
 export const MAX_FORUM_REPLY_CONTENT_LENGTH = 2000;
+/** Tamanho da coluna `game_comments.content` (HTML já sanitizado). */
+export const MAX_FORUM_CONTENT_STORAGE_LENGTH = 8000;
+
+/**
+ * Valida o tamanho de uma publicação ou resposta já sanitizada. O limite
+ * principal conta caracteres visíveis; o segundo garante que o HTML caiba na
+ * coluna, já que a formatação ocupa espaço além do texto.
+ */
+export function forumContentLengthError(
+  sanitizedHtml: string,
+  plainText: string,
+  isRoot: boolean,
+): string | null {
+  const limit = isRoot
+    ? MAX_FORUM_POST_CONTENT_LENGTH
+    : MAX_FORUM_REPLY_CONTENT_LENGTH;
+  if (plainText.length > limit) {
+    const label = isRoot ? 'Publicação' : 'Resposta';
+    return `${label} excede o limite de ${limit.toLocaleString('pt-BR')} caracteres`;
+  }
+  if (sanitizedHtml.length > MAX_FORUM_CONTENT_STORAGE_LENGTH) {
+    return 'A formatação deixou o texto longo demais. Reduza o texto ou a formatação.';
+  }
+  return null;
+}
 
 export function buildForumPostSlug(
   titleOrContent: string,

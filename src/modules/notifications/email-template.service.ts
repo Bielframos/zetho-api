@@ -206,13 +206,47 @@ export class EmailTemplateService {
     scheduledAt: string;
   }) {
     return this.renderTransactionalEmail({
-      preheader: `Sua Jogatina "${sessionTitle}" está prestes a começar!`,
-      title: 'Lembrete de Início da Partida',
+      preheader: `Sua Jogatina "${sessionTitle}" começa em breve!`,
+      title: 'Sua Jogatina começa em breve',
       intro: `Olá, ${recipientName || 'Gamer'}!`,
       sections: [
         {
           kind: 'paragraph',
-          text: `Sua partida de ${gameName} ("${sessionTitle}") agendada para ${scheduledAt} vai começar! Prepare seu controle e divirta-se.`,
+          text: `Sua partida de ${gameName} ("${sessionTitle}") começa ${scheduledAt}. Prepare seu controle e divirta-se.`,
+        },
+      ],
+      footerNote: 'Esta mensagem foi gerada automaticamente pelo Zetho.',
+    });
+  }
+
+  renderSessionRescheduledEmail({
+    recipientName,
+    sessionTitle,
+    gameName,
+    previousScheduledAt,
+    scheduledAt,
+  }: {
+    recipientName: string;
+    sessionTitle: string;
+    gameName: string;
+    previousScheduledAt: string;
+    scheduledAt: string;
+  }) {
+    return this.renderTransactionalEmail({
+      preheader: `A Jogatina "${sessionTitle}" mudou de horário.`,
+      title: 'Novo horário da Jogatina',
+      intro: `Olá, ${recipientName || 'Gamer'}!`,
+      sections: [
+        {
+          kind: 'paragraph',
+          text: `O host remarcou a Jogatina "${sessionTitle}" (${gameName}).`,
+        },
+        {
+          kind: 'metadata',
+          rows: [
+            { label: 'Antes', value: previousScheduledAt },
+            { label: 'Agora', value: scheduledAt },
+          ],
         },
       ],
       footerNote: 'Esta mensagem foi gerada automaticamente pelo Zetho.',
