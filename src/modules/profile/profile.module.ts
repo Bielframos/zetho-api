@@ -10,17 +10,24 @@ import { ProfileService } from './profile.service';
 import { ProfileController } from './profile.controller';
 import { ZCoinsModule } from 'src/modules/zcoins/zcoins.module';
 import { ProfileEntriesService } from './profile-entries.service';
+import { ProfileStatsController } from './profile-stats.controller';
+import { ProfileStatsService } from './profile-stats.service';
 
 @Module({
   imports: [ZCoinsModule, AchievementsModule],
-  controllers: [ProfileController, ProfileComparisonController],
+  controllers: [
+    ProfileController,
+    ProfileComparisonController,
+    ProfileStatsController,
+  ],
   providers: [
     ProfileService,
     ProfileSharingService,
     ProfileEntriesService,
     ProfileComparisonService,
     ComparisonSessionReader,
+    ProfileStatsService,
   ],
-  exports: [],
+  exports: [ProfileService],
 })
 export class ProfileModule {}

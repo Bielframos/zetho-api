@@ -1,6 +1,8 @@
 import type { Cache } from 'cache-manager';
 import type { Appwrite } from 'src/infra/appwrite/appwrite.provider';
 import type { LoggerContextService } from 'src/common/observability/logger-context.service';
+import { FakeTablesDB } from '../../../test/support/fake-tables-db';
+import { RANKING_ACTIVITY_REASONS } from '../zcoins/zcoin-rewards';
 import { RankingService } from './ranking.service';
 
 describe('RankingService', () => {
@@ -270,5 +272,84 @@ describe('RankingService', () => {
       expect(result.leaders[0].isCurrentUser).toBe(true);
       expect(result.leaders[0].completedGames).toBe(10);
     });
+  });
+});
+
+describe('RankingService — ranking semanal mede atividade', () => {
+  const NOW = '2026-12-02T15:00:00.000Z'; // quarta-feira
+
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] });
+    jest.setSystemTime(new Date(NOW));
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  const build = () => {
+    const db = new FakeTablesDB();
+    db.setNow(NOW);
+    db.seed('user_profiles', { $id: 'p-ativo', userId: 'ativo', gamertag: 'Ativo' });
+    db.seed('user_profiles', { $id: 'p-novo', userId: 'novo', gamertag: 'Novo' });
+    let seq = 0;
+    const tx = (userId: string, reason: string, amount: number) =>
+      db.seed('zcoin_transactions', {
+        $id: `t${++seq}`,
+        userId,
+        reason,
+        amount,
+        type: amount > 0 ? 'input' : 'output',
+        $createdAt: NOW,
+      });
+
+    // Atividade de verdade.
+    tx('ativo', 'finished_game', 6);
+    tx('ativo', 'write_review', 5);
+    tx('ativo', 'create_list', 2);
+    tx('ativo', 'add_game_to_list', 1);
+    tx('ativo', 'engaged', 1);
+    tx('ativo', 'add_game_to_library', 2);
+    tx('ativo', 'playing_game', 4);
+    tx('ativo', 'purchase_theme', -50);
+    // Conta nova que só recebeu bônus, convite, insígnia e reembolsos.
+    tx('novo', 'welcome_bonus', 25);
+    tx('novo', 'daily_login', 5);
+    tx('novo', 'friend_joined', 30);
+    tx('novo', 'badge:soulslike_3', 30);
+    tx('novo', 'refund_purchase_theme', 100);
+    tx('novo', 'game_recommendation_refund', 10);
+
+    const service = new RankingService(
+      { get: jest.fn().mockResolvedValue(null), set: jest.fn() } as any,
+      { tablesDB: db } as any,
+      {
+        trackLifecycle: (_l: unknown, _c: unknown, fn: () => Promise<unknown>) =>
+          fn(),
+      } as any,
+    );
+    return { service };
+  };
+
+  it('soma só motivos de atividade e deixa bônus e reembolsos fora', async () => {
+    const { service } = build();
+    const result = await service.getWeeklyZCoinsLeaderboard(10);
+
+    expect(result.leaders).toEqual([
+      expect.objectContaining({ userId: 'ativo', zcoins: 21, position: 1 }),
+    ]);
+    expect(result.leaders.some((l) => l.userId === 'novo')).toBe(false);
+  });
+
+  it('a lista de motivos do ranking não inclui bônus', () => {
+    for (const reason of [
+      'welcome_bonus',
+      'daily_login',
+      'friend_joined',
+    ] as const) {
+      expect(RANKING_ACTIVITY_REASONS as readonly string[]).not.toContain(
+        reason,
+      );
+    }
   });
 });

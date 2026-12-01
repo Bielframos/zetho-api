@@ -1,6 +1,8 @@
 import { Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -26,6 +28,15 @@ export class RatingsFeedQueryDto {
   pageSize = 12;
 }
 
+export const PROFILE_RATINGS_SORTS = ['recent', 'top'] as const;
+export type ProfileRatingsSort = (typeof PROFILE_RATINGS_SORTS)[number];
+
+export class ProfileRatingsQueryDto extends RatingsFeedQueryDto {
+  @IsOptional()
+  @IsIn(PROFILE_RATINGS_SORTS)
+  sort: ProfileRatingsSort = 'recent';
+}
+
 export class VoteRatingDto {
   @IsNotEmpty()
   @IsEnum(['up', 'down'])
@@ -48,4 +59,9 @@ export class CreateRatingDto {
   @IsString()
   @MaxLength(8000)
   content?: string;
+
+  /** Ausente: mantém a marcação atual da review (ou `false` em review nova). */
+  @IsOptional()
+  @IsBoolean()
+  containsSpoilers?: boolean;
 }

@@ -119,6 +119,12 @@ export class NewsPublicController {
     return this.gazethoService.listPublishedNews(dto);
   }
 
+  /** Tags em alta nas notícias recentes, para a faixa de filtros de `/noticias`. */
+  @Get('tags/populares')
+  popularTags(@Query() dto: PopularTagsDto) {
+    return this.gazethoService.getPublicPopularTags(dto.limit);
+  }
+
   @Get(':slug')
   findBySlug(@Param('slug') slug: string) {
     return this.gazethoService.findPublishedNewsBySlug(slug);

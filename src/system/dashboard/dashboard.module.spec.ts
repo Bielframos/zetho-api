@@ -8,6 +8,7 @@ import { DashboardListsService } from './dashboard-lists.service';
 import { DashboardEntrySocialService } from './dashboard-entry-social.service';
 import { DashboardProfilesService } from './dashboard-profiles.service';
 import { TimelineService } from './timeline.service';
+import { UserBlocksService } from 'src/modules/safety/user-blocks.service';
 
 describe('DashboardModule', () => {
   it('wires list reads through the dedicated list provider', async () => {
@@ -32,6 +33,7 @@ describe('DashboardModule', () => {
         { provide: Appwrite, useValue: { tablesDB } },
         { provide: OutboxService, useValue: { enqueueImmediate: jest.fn() } },
         { provide: TimelineService, useValue: { page: jest.fn() } },
+        { provide: UserBlocksService, useValue: {} },
       ],
     }).compile();
 

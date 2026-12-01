@@ -438,6 +438,17 @@
                     "orders": [
                         "ASC"
                     ]
+                },
+                {
+                    "key": "games_releaseDate",
+                    "type": "key",
+                    "status": "available",
+                    "columns": [
+                        "releaseDate"
+                    ],
+                    "orders": [
+                        "ASC"
+                    ]
                 }
             ]
         },
@@ -941,6 +952,31 @@
                     "default": null,
                     "min": 0,
                     "max": 2147483647
+                },
+                {
+                    "key": "startedAt",
+                    "type": "datetime",
+                    "required": false,
+                    "array": false,
+                    "default": null,
+                    "format": ""
+                },
+                {
+                    "key": "finishedAt",
+                    "type": "datetime",
+                    "required": false,
+                    "array": false,
+                    "default": null,
+                    "format": ""
+                },
+                {
+                    "key": "replays",
+                    "type": "integer",
+                    "required": false,
+                    "array": false,
+                    "default": null,
+                    "min": 0,
+                    "max": 999
                 }
             ],
             "indexes": [
@@ -950,6 +986,58 @@
                     "status": "available",
                     "columns": ["ownerFingerprint", "gameId", "processedAt", "$createdAt"],
                     "orders": ["ASC", "ASC", "ASC", "ASC"]
+                }
+            ]
+        },
+        {
+            "$id": "z_entry_notes",
+            "$permissions": [],
+            "databaseId": "app",
+            "name": "Z Entry Notes (privado)",
+            "enabled": true,
+            "rowSecurity": false,
+            "columns": [
+                {
+                    "key": "ownerFingerprint",
+                    "type": "string",
+                    "required": true,
+                    "array": false,
+                    "size": 96,
+                    "default": null,
+                    "encrypt": false
+                },
+                {
+                    "key": "gameId",
+                    "type": "string",
+                    "required": true,
+                    "array": false,
+                    "size": 96,
+                    "default": null,
+                    "encrypt": false
+                },
+                {
+                    "key": "note",
+                    "type": "string",
+                    "required": true,
+                    "array": false,
+                    "size": 500,
+                    "default": null,
+                    "encrypt": false
+                }
+            ],
+            "indexes": [
+                {
+                    "key": "z_entry_notes_owner_game_unique",
+                    "type": "unique",
+                    "status": "available",
+                    "columns": [
+                        "ownerFingerprint",
+                        "gameId"
+                    ],
+                    "orders": [
+                        "ASC",
+                        "ASC"
+                    ]
                 }
             ]
         },
@@ -1788,6 +1876,15 @@
                     "size": 10,
                     "default": null,
                     "encrypt": false
+                },
+                {
+                    "key": "note",
+                    "type": "string",
+                    "required": false,
+                    "array": false,
+                    "size": 280,
+                    "default": null,
+                    "encrypt": false
                 }
             ],
             "indexes": []
@@ -1926,6 +2023,31 @@
                     "default": null,
                     "min": 0,
                     "max": 2147483647
+                },
+                {
+                    "key": "startedAt",
+                    "type": "datetime",
+                    "required": false,
+                    "array": false,
+                    "default": null,
+                    "format": ""
+                },
+                {
+                    "key": "finishedAt",
+                    "type": "datetime",
+                    "required": false,
+                    "array": false,
+                    "default": null,
+                    "format": ""
+                },
+                {
+                    "key": "replays",
+                    "type": "integer",
+                    "required": false,
+                    "array": false,
+                    "default": null,
+                    "min": 0,
+                    "max": 999
                 }
             ],
             "indexes": [
@@ -1968,6 +2090,17 @@
                         "ASC",
                         "ASC",
                         "DESC"
+                    ]
+                },
+                {
+                    "key": "entries_read_game",
+                    "type": "key",
+                    "status": "available",
+                    "columns": [
+                        "gameId"
+                    ],
+                    "orders": [
+                        "ASC"
                     ]
                 }
             ]
@@ -2130,11 +2263,18 @@
                 {
                     "key": "title",
                     "type": "string",
-                    "required": true,
+                    "required": false,
                     "array": false,
                     "size": 255,
                     "default": null,
                     "encrypt": false
+                },
+                {
+                    "key": "containsSpoilers",
+                    "type": "boolean",
+                    "required": false,
+                    "array": false,
+                    "default": false
                 }
             ],
             "indexes": [
@@ -3394,6 +3534,24 @@
                     "size": 64,
                     "encrypt": false,
                     "default": null
+                },
+                {
+                    "key": "voiceUrl",
+                    "type": "string",
+                    "required": false,
+                    "array": false,
+                    "size": 500,
+                    "encrypt": false,
+                    "default": null
+                },
+                {
+                    "key": "reminderSentAt",
+                    "type": "string",
+                    "required": false,
+                    "array": false,
+                    "size": 64,
+                    "encrypt": false,
+                    "default": null
                 }
             ],
             "indexes": [
@@ -3459,6 +3617,19 @@
                     "columns": [
                         "hostProfileId",
                         "status"
+                    ],
+                    "orders": [
+                        "ASC",
+                        "ASC"
+                    ]
+                },
+                {
+                    "key": "idx_status_scheduled_at",
+                    "type": "key",
+                    "status": "available",
+                    "columns": [
+                        "status",
+                        "scheduledAt"
                     ],
                     "orders": [
                         "ASC",
@@ -3645,6 +3816,24 @@
                     "required": true,
                     "array": false,
                     "default": null
+                },
+                {
+                    "key": "actorCount",
+                    "type": "integer",
+                    "required": false,
+                    "array": false,
+                    "default": null,
+                    "min": 1,
+                    "max": 1000000
+                },
+                {
+                    "key": "targetUrl",
+                    "type": "string",
+                    "required": false,
+                    "array": false,
+                    "size": 512,
+                    "encrypt": false,
+                    "default": null
                 }
             ],
             "indexes": [
@@ -3654,6 +3843,256 @@
                     "status": "available",
                     "columns": [
                         "recipientProfileId"
+                    ],
+                    "orders": [
+                        "ASC"
+                    ]
+                },
+                {
+                    "key": "idx_recipient_type_entity",
+                    "type": "key",
+                    "status": "available",
+                    "columns": [
+                        "recipientProfileId",
+                        "type",
+                        "entityId"
+                    ],
+                    "orders": [
+                        "ASC",
+                        "ASC",
+                        "ASC"
+                    ]
+                },
+                {
+                    "key": "idx_created_read",
+                    "type": "key",
+                    "status": "available",
+                    "columns": [
+                        "$createdAt",
+                        "read"
+                    ],
+                    "orders": [
+                        "ASC",
+                        "ASC"
+                    ]
+                }
+            ]
+        },
+        {
+            "$id": "notification_receipts",
+            "$permissions": [],
+            "databaseId": "app",
+            "name": "Notification Receipts (privado)",
+            "enabled": true,
+            "rowSecurity": false,
+            "columns": [
+                {
+                    "key": "kind",
+                    "type": "string",
+                    "required": true,
+                    "array": false,
+                    "size": 32,
+                    "encrypt": false,
+                    "default": null
+                },
+                {
+                    "key": "recipientProfileId",
+                    "type": "string",
+                    "required": false,
+                    "array": false,
+                    "size": 36,
+                    "encrypt": false,
+                    "default": null
+                },
+                {
+                    "key": "entityId",
+                    "type": "string",
+                    "required": false,
+                    "array": false,
+                    "size": 36,
+                    "encrypt": false,
+                    "default": null
+                }
+            ],
+            "indexes": [
+                {
+                    "key": "idx_receipts_recipient",
+                    "type": "key",
+                    "status": "available",
+                    "columns": [
+                        "recipientProfileId"
+                    ],
+                    "orders": [
+                        "ASC"
+                    ]
+                }
+            ]
+        },
+        {
+            "$id": "notification_preferences",
+            "$permissions": [],
+            "databaseId": "app",
+            "name": "Notification Preferences (privado)",
+            "enabled": true,
+            "rowSecurity": false,
+            "columns": [
+                {
+                    "key": "userId",
+                    "type": "string",
+                    "required": false,
+                    "array": false,
+                    "size": 36,
+                    "encrypt": false,
+                    "default": null
+                },
+                {
+                    "key": "socialInApp",
+                    "type": "boolean",
+                    "required": false,
+                    "array": false,
+                    "default": null
+                },
+                {
+                    "key": "socialEmail",
+                    "type": "boolean",
+                    "required": false,
+                    "array": false,
+                    "default": null
+                },
+                {
+                    "key": "socialPush",
+                    "type": "boolean",
+                    "required": false,
+                    "array": false,
+                    "default": null
+                },
+                {
+                    "key": "sessionsInApp",
+                    "type": "boolean",
+                    "required": false,
+                    "array": false,
+                    "default": null
+                },
+                {
+                    "key": "sessionsEmail",
+                    "type": "boolean",
+                    "required": false,
+                    "array": false,
+                    "default": null
+                },
+                {
+                    "key": "sessionsPush",
+                    "type": "boolean",
+                    "required": false,
+                    "array": false,
+                    "default": null
+                },
+                {
+                    "key": "releasesInApp",
+                    "type": "boolean",
+                    "required": false,
+                    "array": false,
+                    "default": null
+                },
+                {
+                    "key": "releasesPush",
+                    "type": "boolean",
+                    "required": false,
+                    "array": false,
+                    "default": null
+                },
+                {
+                    "key": "newsEmail",
+                    "type": "boolean",
+                    "required": false,
+                    "array": false,
+                    "default": null
+                }
+            ],
+            "indexes": [
+                {
+                    "key": "idx_preferences_user",
+                    "type": "key",
+                    "status": "available",
+                    "columns": [
+                        "userId"
+                    ],
+                    "orders": [
+                        "ASC"
+                    ]
+                }
+            ]
+        },
+        {
+            "$id": "push_subscriptions",
+            "$permissions": [],
+            "databaseId": "app",
+            "name": "Push Subscriptions (privado)",
+            "enabled": true,
+            "rowSecurity": false,
+            "columns": [
+                {
+                    "key": "profileId",
+                    "type": "string",
+                    "required": true,
+                    "array": false,
+                    "size": 36,
+                    "encrypt": false,
+                    "default": null
+                },
+                {
+                    "key": "userId",
+                    "type": "string",
+                    "required": false,
+                    "array": false,
+                    "size": 36,
+                    "encrypt": false,
+                    "default": null
+                },
+                {
+                    "key": "endpoint",
+                    "type": "string",
+                    "required": true,
+                    "array": false,
+                    "size": 2048,
+                    "encrypt": false,
+                    "default": null
+                },
+                {
+                    "key": "p256dh",
+                    "type": "string",
+                    "required": true,
+                    "array": false,
+                    "size": 255,
+                    "encrypt": false,
+                    "default": null
+                },
+                {
+                    "key": "auth",
+                    "type": "string",
+                    "required": true,
+                    "array": false,
+                    "size": 64,
+                    "encrypt": false,
+                    "default": null
+                },
+                {
+                    "key": "userAgent",
+                    "type": "string",
+                    "required": false,
+                    "array": false,
+                    "size": 255,
+                    "encrypt": false,
+                    "default": null
+                }
+            ],
+            "indexes": [
+                {
+                    "key": "idx_push_profile",
+                    "type": "key",
+                    "status": "available",
+                    "columns": [
+                        "profileId"
                     ],
                     "orders": [
                         "ASC"
@@ -4422,6 +4861,246 @@
                 }
             ],
             "indexes": []
+        },
+        {
+            "$id": "user_blocks",
+            "$permissions": [],
+            "databaseId": "app",
+            "name": "User Blocks",
+            "enabled": true,
+            "rowSecurity": false,
+            "columns": [
+                {
+                    "key": "blockerProfileId",
+                    "type": "string",
+                    "required": true,
+                    "array": false,
+                    "default": null,
+                    "size": 36,
+                    "encrypt": false
+                },
+                {
+                    "key": "blockedProfileId",
+                    "type": "string",
+                    "required": true,
+                    "array": false,
+                    "default": null,
+                    "size": 36,
+                    "encrypt": false
+                }
+            ],
+            "indexes": [
+                {
+                    "key": "blocker_idx",
+                    "type": "key",
+                    "status": "available",
+                    "columns": [
+                        "blockerProfileId"
+                    ],
+                    "orders": [
+                        "ASC"
+                    ]
+                },
+                {
+                    "key": "blocked_idx",
+                    "type": "key",
+                    "status": "available",
+                    "columns": [
+                        "blockedProfileId"
+                    ],
+                    "orders": [
+                        "ASC"
+                    ]
+                },
+                {
+                    "key": "unique_block_idx",
+                    "type": "unique",
+                    "status": "available",
+                    "columns": [
+                        "blockerProfileId",
+                        "blockedProfileId"
+                    ],
+                    "orders": [
+                        "ASC",
+                        "ASC"
+                    ]
+                }
+            ]
+        },
+        {
+            "$id": "content_reports",
+            "$permissions": [],
+            "databaseId": "app",
+            "name": "Content Reports",
+            "enabled": true,
+            "rowSecurity": false,
+            "columns": [
+                {
+                    "key": "reporterProfileId",
+                    "type": "string",
+                    "required": true,
+                    "array": false,
+                    "default": null,
+                    "size": 36,
+                    "encrypt": false
+                },
+                {
+                    "key": "targetType",
+                    "type": "string",
+                    "required": true,
+                    "array": false,
+                    "default": null,
+                    "format": "enum",
+                    "elements": [
+                        "review",
+                        "comment",
+                        "entry_comment",
+                        "list",
+                        "profile"
+                    ]
+                },
+                {
+                    "key": "targetId",
+                    "type": "string",
+                    "required": true,
+                    "array": false,
+                    "default": null,
+                    "size": 36,
+                    "encrypt": false
+                },
+                {
+                    "key": "targetOwnerProfileId",
+                    "type": "string",
+                    "required": false,
+                    "array": false,
+                    "default": null,
+                    "size": 36,
+                    "encrypt": false
+                },
+                {
+                    "key": "reason",
+                    "type": "string",
+                    "required": true,
+                    "array": false,
+                    "default": null,
+                    "format": "enum",
+                    "elements": [
+                        "spam",
+                        "harassment",
+                        "hate",
+                        "sexual",
+                        "violence",
+                        "spoiler",
+                        "impersonation",
+                        "other"
+                    ]
+                },
+                {
+                    "key": "note",
+                    "type": "string",
+                    "required": false,
+                    "array": false,
+                    "default": null,
+                    "size": 500,
+                    "encrypt": false
+                },
+                {
+                    "key": "excerpt",
+                    "type": "string",
+                    "required": false,
+                    "array": false,
+                    "default": null,
+                    "size": 300,
+                    "encrypt": false
+                },
+                {
+                    "key": "status",
+                    "type": "string",
+                    "required": true,
+                    "array": false,
+                    "default": null,
+                    "format": "enum",
+                    "elements": [
+                        "open",
+                        "dismissed",
+                        "removed",
+                        "resolved"
+                    ]
+                },
+                {
+                    "key": "decidedByUserId",
+                    "type": "string",
+                    "required": false,
+                    "array": false,
+                    "default": null,
+                    "size": 36,
+                    "encrypt": false
+                },
+                {
+                    "key": "decidedAt",
+                    "type": "datetime",
+                    "required": false,
+                    "array": false,
+                    "default": null,
+                    "format": ""
+                }
+            ],
+            "indexes": [
+                {
+                    "key": "status_created_idx",
+                    "type": "key",
+                    "status": "available",
+                    "columns": [
+                        "status",
+                        "$createdAt"
+                    ],
+                    "orders": [
+                        "ASC",
+                        "DESC"
+                    ]
+                },
+                {
+                    "key": "target_idx",
+                    "type": "key",
+                    "status": "available",
+                    "columns": [
+                        "targetType",
+                        "targetId"
+                    ],
+                    "orders": [
+                        "ASC",
+                        "ASC"
+                    ]
+                },
+                {
+                    "key": "reporter_created_idx",
+                    "type": "key",
+                    "status": "available",
+                    "columns": [
+                        "reporterProfileId",
+                        "$createdAt"
+                    ],
+                    "orders": [
+                        "ASC",
+                        "DESC"
+                    ]
+                },
+                {
+                    "key": "unique_report_idx",
+                    "type": "unique",
+                    "status": "available",
+                    "columns": [
+                        "reporterProfileId",
+                        "targetType",
+                        "targetId"
+                    ],
+                    "orders": [
+                        "ASC",
+                        "ASC",
+                        "ASC"
+                    ]
+                }
+            ]
         }
     ],
     "buckets": [

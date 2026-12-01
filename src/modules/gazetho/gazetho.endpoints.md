@@ -167,9 +167,20 @@ Retorna o row criado na tabela `posts` do Appwrite.
 
 - Método: `GET`
 - Path: `/noticias`
-- Query params: `page`, `pageSize` e `gameId` opcionais
+- Query params: `page`, `pageSize`, `gameId` e `tag` (tag exata, até 48
+  caracteres) opcionais
 - Retorna somente posts publicados, em ordem decrescente de criação, sem
   `mainImage`, `body` ou campos editoriais internos.
+
+## 5.1) Tags em alta nas notícias públicas
+
+- Método: `GET`
+- Path: `/noticias/tags/populares`
+- Query params: `limit` opcional (padrão 12, máximo 30)
+- Conta as tags das 200 notícias publicadas mais recentes e guarda o resultado
+  por 5 minutos no processo. Resposta: `{ items: [{ tag, count }], limit }`.
+  A contagem do acervo inteiro continua em `/gazetho/tags/popular`, com chave
+  de sistema.
 
 ## 6) Buscar notícia pública por slug
 

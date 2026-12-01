@@ -8,6 +8,7 @@ describe('SocialService writes', () => {
       enqueue: jest.fn().mockResolvedValue(undefined),
       processOutbox: jest.fn().mockResolvedValue(undefined),
     },
+    blocks: any = { assertCanInteract: jest.fn().mockResolvedValue(undefined) },
   ) => {
     const tx = { runInTransaction: async (fn: any) => fn({ txId: 'tx-1' }) };
     return {
@@ -16,6 +17,7 @@ describe('SocialService writes', () => {
         tx as any,
         outbox as any,
         { invalidate: jest.fn() } as any,
+        blocks,
       ),
       outbox,
     };
@@ -299,5 +301,47 @@ describe('SocialService writes', () => {
 
     const deletedByAdmin = await service.deleteComment('u1', 'post-1', true);
     expect(deletedByAdmin).toEqual({ success: true, deletedCount: 1 });
+  });
+
+  it('limits forum replies by visible characters, the same unit as the web counter', async () => {
+    const createRow = jest
+      .fn()
+      .mockImplementation(async ({ rowId, data }) => ({ $id: rowId, ...data }));
+    const { service } = make({
+      listRows: jest
+        .fn()
+        .mockResolvedValue({ rows: [{ $id: 'p1', fingerprint: 'f1' }] }),
+      getRow: jest.fn().mockResolvedValue({
+        $id: 'post-1',
+        gameId: 'game-1',
+        userProfile: 'p2',
+        parentId: null,
+        depth: 0,
+      }),
+      createRow,
+      createOperations: jest.fn().mockResolvedValue({}),
+    });
+    const reply = (content: string) =>
+      service.createComment('u1', {
+        gameId: 'game-1',
+        parentId: 'post-1',
+        content,
+      });
+
+    // 2.000 caracteres visíveis com formatação: o HTML passa de 2.000, mas cabe na coluna.
+    const formatted = `<p>${'<strong>abcdefghij</strong>'.repeat(200)}</p>`;
+    expect(formatted.length).toBeGreaterThan(2000);
+    await expect(reply(formatted)).resolves.toMatchObject({ depth: 1 });
+
+    await expect(reply(`<p>${'a'.repeat(2001)}</p>`)).rejects.toThrow(
+      'Resposta excede o limite de 2.000 caracteres',
+    );
+
+    const heavyMarkup = `<p>${'<strong><em><s>a</s></em></strong>'.repeat(300)}</p>`;
+    expect(heavyMarkup.length).toBeGreaterThan(8000);
+    await expect(reply(heavyMarkup)).rejects.toThrow(
+      'A formatação deixou o texto longo demais',
+    );
+    expect(createRow).toHaveBeenCalledTimes(1);
   });
 });

@@ -11,14 +11,35 @@ import { ID, Query, Models } from 'node-appwrite';
 import { Appwrite } from 'src/infra/appwrite/appwrite.provider';
 import { textReviewCountCacheKey } from '../game/game-seo';
 import { ZCoinsService } from '../zcoins/zcoins.service';
-import { CreateRatingDto } from './ratings.dto';
+import { CreateRatingDto, ProfileRatingsSort } from './ratings.dto';
 import { OutboxService } from 'src/infra/events/outbox.service';
+import { REVIEW_VOTE_NOTIFICATION } from '../notifications/notification-kinds';
+import { socialNotificationEvent } from '../notifications/social-notifications';
 import type { Games, UserProfiles } from 'src/infra/appwrite/appwrite';
 
 type RatingFeedRow = Models.Row & {
   gameId: string;
   ownerFingerprint: string;
+  containsSpoilers?: boolean | null;
 };
+
+/**
+ * Marcação de spoiler a gravar. Sem o campo no pedido (clientes antigos,
+ * onboarding), mantém o valor atual. Só vale para reviews com título ou
+ * texto. Devolve `undefined` quando não há o que gravar: uma review nova sem
+ * spoiler usa o padrão da coluna, e assim reviews sem a marcação continuam
+ * sendo salvas mesmo antes de a coluna existir na instância.
+ */
+export function resolveSpoilerFlag(
+  dto: Pick<CreateRatingDto, 'containsSpoilers'>,
+  data: { title: string | null; content: string | null },
+  prior?: { containsSpoilers?: boolean | null } | null,
+): boolean | undefined {
+  const requested = dto.containsSpoilers ?? prior?.containsSpoilers === true;
+  const flag = requested && Boolean(data.title || data.content);
+  const columnKnown = !!prior && 'containsSpoilers' in prior;
+  return flag || columnKnown ? flag : undefined;
+}
 
 @Injectable()
 export class RatingsService {
@@ -107,6 +128,9 @@ export class RatingsService {
       title: dto.title || null,
       content: dto.content || null,
     };
+    const containsSpoilers = resolveSpoilerFlag(dto, data, prior);
+    if (containsSpoilers !== undefined)
+      data.containsSpoilers = containsSpoilers;
 
     let result: any;
     try {
@@ -132,7 +156,12 @@ export class RatingsService {
             dto.content && dto.content.trim().length > 100
               ? 'write_review'
               : 'engaged';
-          await this.zCoinsService.applyInput(userId, reason);
+          // Uma recompensa por jogo: apagar e refazer a avaliação não paga de novo.
+          await this.zCoinsService.awardServerReward(
+            userId,
+            reason,
+            `rating:${gameId}`,
+          );
         } catch (err) {
           this.logger.error(
             `Falha ao conceder Z-Coins para avaliação de ${userId}:`,
@@ -405,6 +434,96 @@ export class RatingsService {
     };
   }
 
+  /**
+   * Reviews de um perfil (só as que têm título ou texto), para a aba Reviews.
+   * Mesmo formato de `getRatingsFeed`; `top` ordena por votos e desempata
+   * pela data e pelo id, para a paginação por offset não repetir itens.
+   */
+  async getRatingsByProfile(
+    profileId: string,
+    page = 1,
+    pageSize = 12,
+    sort: ProfileRatingsSort = 'recent',
+  ) {
+    const safePage = Number.isFinite(page) ? Math.max(1, Math.floor(page)) : 1;
+    const safePageSize = Number.isFinite(pageSize)
+      ? Math.max(1, Math.min(Math.floor(pageSize), 50))
+      : 12;
+    const offset = (safePage - 1) * safePageSize;
+
+    const profile = await this.tablesDB
+      .getRow<UserProfiles>({
+        databaseId: RatingsService.DB_ID,
+        tableId: 'user_profiles',
+        rowId: profileId,
+      })
+      .catch(() => null);
+    if (!profile?.fingerprint)
+      throw new NotFoundException('Perfil não encontrado');
+
+    const order =
+      sort === 'top'
+        ? [
+            Query.orderDesc('voteCount'),
+            Query.orderDesc('$createdAt'),
+            Query.orderDesc('$id'),
+          ]
+        : [Query.orderDesc('$createdAt'), Query.orderDesc('$id')];
+
+    const result = await this.tablesDB.listRows<RatingFeedRow>({
+      databaseId: RatingsService.DB_ID,
+      tableId: RatingsService.TABLE_ID,
+      queries: [
+        Query.equal('ownerFingerprint', profile.fingerprint),
+        Query.or([Query.isNotNull('content'), Query.isNotNull('title')]),
+        ...order,
+        Query.limit(safePageSize),
+        Query.offset(offset),
+      ],
+    });
+
+    const gameIds = Array.from(
+      new Set(result.rows.map((rating) => rating.gameId).filter(Boolean)),
+    );
+    const games = gameIds.length
+      ? await this.tablesDB.listRows<Games>({
+          databaseId: RatingsService.DB_ID,
+          tableId: 'games',
+          queries: [Query.equal('$id', gameIds), Query.limit(gameIds.length)],
+        })
+      : null;
+    const gameMap = new Map((games?.rows ?? []).map((game) => [game.$id, game]));
+    const author = {
+      $id: profile.$id,
+      gamertag: profile.gamertag,
+      avatarUrl: profile.avatarUrl,
+    };
+
+    return {
+      items: result.rows.map((rating) => {
+        const game = gameMap.get(rating.gameId);
+        return {
+          ...rating,
+          containsSpoilers: rating.containsSpoilers === true,
+          game: game
+            ? {
+                $id: game.$id,
+                name: game.name,
+                slug: game.slug,
+                coverUrl: game.coverUrl,
+              }
+            : null,
+          author,
+        };
+      }),
+      total: result.total,
+      page: safePage,
+      pageSize: safePageSize,
+      totalPages: Math.ceil(result.total / safePageSize),
+      sort,
+    };
+  }
+
   async deleteRating(userId: string, gameId: string) {
     const profile = await this.getProfileByUserId(userId);
     const existing = await this.tablesDB.listRows<any>({
@@ -432,6 +551,42 @@ export class RatingsService {
     await this.updateGameRatingStats(gameId, -rating.rating, false, true);
     await this.invalidateSeoCache(gameId);
 
+    return { success: true };
+  }
+
+  /**
+   * Remoção pela moderação: mesma rotina da exclusão feita pelo autor
+   * (timeline, estatísticas do jogo e cache de SEO), localizada pelo id.
+   */
+  async deleteRatingAsModerator(ratingId: string) {
+    const result = await this.tablesDB.listRows<any>({
+      databaseId: RatingsService.DB_ID,
+      tableId: RatingsService.TABLE_ID,
+      queries: [Query.equal('$id', ratingId), Query.limit(1)],
+    });
+    const rating = result.rows[0];
+    if (!rating) throw new NotFoundException('Avaliação não encontrada');
+    const owners = await this.tablesDB.listRows<UserProfiles>({
+      databaseId: RatingsService.DB_ID,
+      tableId: 'user_profiles',
+      queries: [
+        Query.equal('fingerprint', rating.ownerFingerprint),
+        Query.limit(1),
+      ],
+    });
+    await this.ratingMutationWithTimeline(
+      'delete',
+      rating.$id,
+      rating,
+      owners.rows[0]?.$id ?? '',
+    );
+    await this.updateGameRatingStats(
+      rating.gameId,
+      -rating.rating,
+      false,
+      true,
+    );
+    await this.invalidateSeoCache(rating.gameId);
     return { success: true };
   }
 
@@ -554,6 +709,29 @@ export class RatingsService {
       },
     });
 
+    // Voto a favor que passou a valer (novo ou trocado): avisa o autor pelo
+    // outbox. O voto já foi gravado; falhar aqui só perde o aviso.
+    const upvoteNow =
+      operation === 'up' && (!existingVote || existingVote.type !== 'up');
+    if (upvoteNow) await this.notifyReviewUpvote(userId, ratingId);
+
     return { success: true, delta, operation, newVoteCount };
+  }
+
+  private async notifyReviewUpvote(userId: string, ratingId: string) {
+    try {
+      const voter = await this.getProfileByUserId(userId);
+      await this.outbox.enqueueImmediate(
+        socialNotificationEvent({
+          type: REVIEW_VOTE_NOTIFICATION,
+          actorProfileId: voter.$id,
+          entityId: ratingId,
+        }),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Aviso de voto na review ${ratingId} não enfileirado: ${String(error)}`,
+      );
+    }
   }
 }

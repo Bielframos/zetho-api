@@ -6,7 +6,6 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
 import { AppwriteException, ID, Models, Query } from 'node-appwrite';
 import { Appwrite } from 'src/infra/appwrite/appwrite.provider';
 import { TransactionService } from 'src/infra/appwrite/transaction.service';
@@ -21,8 +20,17 @@ import { EmailTemplateService } from '../notifications/email-template.service';
 import { CreateGameplaySessionDto } from './dto/create-gameplay-session.dto';
 import { InviteGameplaySessionDto } from './dto/invite-gameplay-session.dto';
 import { QueryGameplaySessionDto } from './dto/query-gameplay-session.dto';
+import { UpdateGameplaySessionDto } from './dto/update-gameplay-session.dto';
 import { GameplaySessionQueriesService } from './gameplay-session-queries.service';
 import { GameplaySessionNotificationsService } from './gameplay-session-notifications.service';
+import { UserBlocksService } from '../safety/user-blocks.service';
+import {
+  formatSessionDateTime,
+  normalizeFutureScheduledAt,
+  normalizeTags,
+  normalizeVoiceUrl,
+} from './gameplay-session.rules';
+import { sendGameplaySessionEmail } from './gameplay-session-email';
 
 type ParticipantAction = 'approve' | 'reject' | 'remove' | 'cancel_invite';
 type ParticipantTransitionResult = {
@@ -44,49 +52,23 @@ export class GameplaySessionsService {
     private readonly transactions: TransactionService,
     private readonly queries: GameplaySessionQueriesService,
     private readonly sessionNotifications: GameplaySessionNotificationsService,
+    private readonly blocks: UserBlocksService,
   ) {}
 
-  @Cron(CronExpression.EVERY_MINUTE)
-  async closeExpiredSessions() {
-    const now = new Date().toISOString();
-    try {
-      const response = await this.appwrite.tablesDB.listRows<GameplaySessions>({
-        databaseId: GameplaySessionsService.DB_ID,
-        tableId: GameplaySessionsService.SESSIONS_TABLE,
-        queries: [
-          Query.equal('status', 'scheduled'),
-          Query.lessThan('scheduledAt', now),
-          Query.limit(50),
-        ],
-      });
-
-      for (const session of response.rows) {
-        await this.transactions.runInTransaction(async ({ txId }) => {
-          await this.appwrite.tablesDB.updateRow<GameplaySessions>({
-            databaseId: GameplaySessionsService.DB_ID,
-            tableId: GameplaySessionsService.SESSIONS_TABLE,
-            rowId: session.$id,
-            data: { status: 'completed' },
-            transactionId: txId,
-          });
-          await this.outbox.enqueue(txId, {
-            type: 'GAMEPLAY_SESSION_COMPLETED',
-            payload: {
-              sessionId: session.$id,
-              hostProfileId: session.hostProfileId,
-              gameId: session.gameId,
-            },
-          });
-        });
-      }
-    } catch (error) {
-      this.logger.error('Falha ao concluir Jogatinas expiradas', error);
-    }
-  }
+  // As transições agendada → ativa → concluída e os lembretes ficam em
+  // GameplaySessionLifecycleService, a única rotina agendada deste módulo.
 
   async createSession(userId: string, dto: CreateGameplaySessionDto) {
     const host = await this.getProfileByUserId(userId);
-    this.assertScheduledAtInFuture(dto.scheduledAt);
+    const title = this.normalizeTitle(dto.title);
+    const scheduledAt = normalizeFutureScheduledAt(dto.scheduledAt);
+    const voiceUrl = normalizeVoiceUrl(dto.voiceUrl);
+    // Convidados são validados antes de criar: um perfil inexistente não pode
+    // deixar uma Jogatina criada pela metade (e duplicada no retry).
+    const invitedProfileIds = await this.resolveInviteeIds(
+      host,
+      dto.invitedProfileIds ?? [],
+    );
     const now = new Date().toISOString();
     const sessionId = ID.unique();
     const game = await this.resolveGame(dto);
@@ -103,14 +85,17 @@ export class GameplaySessionsService {
               gameId: dto.gameId,
               gameName: game.name,
               gameCoverUrl: game.coverUrl,
-              title: dto.title.trim(),
+              title,
               description: dto.description?.trim() || null,
-              scheduledAt: dto.scheduledAt,
+              scheduledAt,
               privacy: dto.privacy,
               maxPlayers: dto.maxPlayers,
               confirmedCount: 1,
               status: 'scheduled',
-              tags: dto.tags ?? null,
+              tags: normalizeTags(dto.tags),
+              // Só grava a coluna quando há link: instâncias ainda sem a
+              // coluna continuam aceitando Jogatinas sem link de voz.
+              ...(voiceUrl ? { voiceUrl } : {}),
             },
             transactionId: txId,
           });
@@ -133,29 +118,135 @@ export class GameplaySessionsService {
       },
     );
 
-    if (new Date(dto.scheduledAt) > new Date()) {
-      await this.sendEmailToProfile(
-        host,
-        `[Zetho] Lembrete da Jogatina: ${dto.title}`,
-        this.emailTemplateService.renderSessionStartReminderEmail({
-          recipientName: host.gamertag,
-          sessionTitle: dto.title,
-          gameName: game.name,
-          scheduledAt: dto.scheduledAt,
-        }),
-        dto.scheduledAt,
-      );
+    // O lembrete do anfitrião não é mais agendado aqui: o ciclo de vida
+    // (GameplaySessionLifecycleService) avisa os confirmados 1 hora antes.
+    let invitedCount = 0;
+    let invitationsFailed = false;
+    if (invitedProfileIds.length) {
+      try {
+        invitedCount = (
+          await this.inviteProfileIds(host, session, invitedProfileIds, now)
+        ).length;
+      } catch (error) {
+        // A Jogatina já existe; falhar a requisição levaria a uma duplicata.
+        invitationsFailed = true;
+        this.logger.warn(
+          `Convites da Jogatina ${session.$id} não foram todos enviados`,
+          error instanceof Error ? error.message : String(error),
+        );
+      }
     }
 
-    if (dto.privacy === 'closed' && dto.invitedProfileIds?.length) {
-      await this.inviteProfileIds(host, session, dto.invitedProfileIds, now);
-    }
+    return { ...session, invitedCount, invitationsFailed };
+  }
 
-    return session;
+  /**
+   * Edição pelo anfitrião enquanto a Jogatina está agendada. Mudar o horário
+   * avisa convidados, pendentes e confirmados e rearma o lembrete (a marca de
+   * lembrete enviado é zerada e o ciclo de vida reenvia para o novo horário).
+   */
+  async updateSession(
+    userId: string,
+    sessionId: string,
+    dto: UpdateGameplaySessionDto,
+  ) {
+    const host = await this.getProfileByUserId(userId);
+    const changes = this.normalizeSessionChanges(dto);
+    let previous: GameplaySessions | undefined;
+
+    const result = await this.transactions.runInTransaction(
+      async ({ txId }) => {
+        const session = await this.getSession(sessionId, txId);
+        if (session.hostProfileId !== host.$id) {
+          throw new ForbiddenException('Somente o host pode editar a Jogatina');
+        }
+        this.assertMutable(session);
+        previous = session;
+
+        const data: Partial<GameplaySessions> = {};
+        if (changes.title !== undefined && changes.title !== session.title) {
+          data.title = changes.title;
+        }
+        if (
+          changes.description !== undefined &&
+          changes.description !== (session.description ?? null)
+        ) {
+          data.description = changes.description;
+        }
+        if (
+          changes.tags !== undefined &&
+          JSON.stringify(changes.tags) !== JSON.stringify(session.tags ?? null)
+        ) {
+          data.tags = changes.tags;
+        }
+        if (
+          changes.voiceUrl !== undefined &&
+          changes.voiceUrl !== (session.voiceUrl ?? null)
+        ) {
+          data.voiceUrl = changes.voiceUrl;
+        }
+        if (
+          changes.maxPlayers !== undefined &&
+          changes.maxPlayers !== session.maxPlayers
+        ) {
+          const confirmed = await this.countConfirmed(sessionId, txId);
+          if (changes.maxPlayers < confirmed) {
+            throw new BadRequestException(
+              `A Jogatina já tem ${confirmed} participantes confirmados; as vagas não podem ficar abaixo disso`,
+            );
+          }
+          data.maxPlayers = changes.maxPlayers;
+        }
+        if (
+          changes.scheduledAt !== undefined &&
+          new Date(changes.scheduledAt).getTime() !==
+            new Date(session.scheduledAt).getTime()
+        ) {
+          data.scheduledAt = changes.scheduledAt;
+          data.reminderSentAt = null;
+        }
+
+        const changedFields = Object.keys(data).filter(
+          (field) => field !== 'reminderSentAt',
+        );
+        if (!changedFields.length) {
+          return { session, changedFields };
+        }
+        const updated =
+          await this.appwrite.tablesDB.updateRow<GameplaySessions>({
+            databaseId: GameplaySessionsService.DB_ID,
+            tableId: GameplaySessionsService.SESSIONS_TABLE,
+            rowId: sessionId,
+            data,
+            transactionId: txId,
+          });
+        return { session: updated, changedFields };
+      },
+    );
+
+    if (result.changedFields.length) {
+      await this.emitTransition('GAMEPLAY_SESSION_UPDATED', {
+        sessionId,
+        changedFields: result.changedFields,
+        previousScheduledAt: previous!.scheduledAt,
+        scheduledAt: result.session.scheduledAt,
+      });
+    }
+    if (result.changedFields.includes('scheduledAt')) {
+      await this.notifyReschedule(host, previous!, result.session);
+    }
+    return result.session;
   }
 
   async listSessions(userId: string, query: QueryGameplaySessionDto) {
     return this.queries.listSessions(userId, query);
+  }
+
+  async listPublicUpcoming(
+    userId: string | undefined,
+    query: QueryGameplaySessionDto,
+  ) {
+    return this.queries.listPublicUpcoming(userId, query);
   }
 
   async getSessionById(userId: string, sessionId: string) {
@@ -185,6 +276,11 @@ export class GameplaySessionsService {
                 'O host já participa desta Jogatina',
               );
             }
+            await this.blocks.assertCanInteract(
+              profile.$id,
+              session.hostProfileId,
+              'Não é possível pedir para entrar nesta Jogatina.',
+            );
 
             const existing = await this.findParticipant(
               sessionId,
@@ -333,9 +429,6 @@ export class GameplaySessionsService {
             status: targetStatus,
           }),
         );
-      }
-      if (targetStatus === 'confirmed') {
-        await this.scheduleReminder(profile, session!);
       }
     }
     return result.participant;
@@ -507,10 +600,6 @@ export class GameplaySessionsService {
         previousStatus,
         status: participant.status,
       });
-      if (action === 'approve') {
-        const target = await this.getProfileById(participant.profileId);
-        if (target) await this.scheduleReminder(target, session!);
-      }
     }
     return participant;
   }
@@ -581,7 +670,9 @@ export class GameplaySessionsService {
         await this.sessionNotifications.create({
           recipientProfileId: participant.profileId,
           senderProfileId: host.$id,
-          type: 'session_reminder',
+          // Atualização da Jogatina, não lembrete: preferências de lembrete
+          // não podem esconder um cancelamento.
+          type: 'session_update',
           title: 'Jogatina cancelada',
           body: `A Jogatina "${updated.title}" foi cancelada pelo host.`,
           entityId: sessionId,
@@ -635,8 +726,15 @@ export class GameplaySessionsService {
         `Perfil convidado não encontrado: ${uniqueIds[missingProfileIndex]}`,
       );
     }
+    // Bloqueio em qualquer sentido: o convite é ignorado sem avisar ninguém.
+    const blocked = await Promise.all(
+      uniqueIds.map((profileId) =>
+        this.blocks.isBlockedBetween(host.$id, profileId),
+      ),
+    );
 
     for (const [index, profileId] of uniqueIds.entries()) {
+      if (blocked[index]) continue;
       const participant = await this.transactions.runInTransaction(
         async ({ txId }) => {
           const currentSession = await this.getSession(session.$id, txId);
@@ -699,7 +797,7 @@ export class GameplaySessionsService {
             hostName: host.gamertag,
             sessionTitle: session.title,
             gameName: session.gameName,
-            scheduledAt: session.scheduledAt,
+            scheduledAt: formatSessionDateTime(session.scheduledAt),
           }),
         );
       }
@@ -761,11 +859,137 @@ export class GameplaySessionsService {
     }
   }
 
-  private assertScheduledAtInFuture(scheduledAt: string) {
-    const timestamp = new Date(scheduledAt).getTime();
-    if (!Number.isFinite(timestamp) || timestamp <= Date.now()) {
+  private normalizeTitle(value: unknown) {
+    const title = typeof value === 'string' ? value.trim() : '';
+    if (!title) {
+      throw new BadRequestException('Informe o título da Jogatina');
+    }
+    if (title.length > 255) {
+      throw new BadRequestException('O título da Jogatina é longo demais');
+    }
+    return title;
+  }
+
+  /** Valida a edição antes de abrir a transação; `undefined` = sem mudança. */
+  private normalizeSessionChanges(dto: UpdateGameplaySessionDto) {
+    const changes: {
+      title?: string;
+      description?: string | null;
+      scheduledAt?: string;
+      maxPlayers?: number;
+      tags?: string[] | null;
+      voiceUrl?: string | null;
+    } = {};
+    if (dto.title !== undefined) changes.title = this.normalizeTitle(dto.title);
+    if (dto.description !== undefined) {
+      if (dto.description !== null && typeof dto.description !== 'string') {
+        throw new BadRequestException('Descrição inválida');
+      }
+      const description = dto.description?.trim() || null;
+      if (description && description.length > 2000) {
+        throw new BadRequestException('A descrição é longa demais');
+      }
+      changes.description = description;
+    }
+    if (dto.scheduledAt !== undefined) {
+      changes.scheduledAt = normalizeFutureScheduledAt(dto.scheduledAt);
+    }
+    if (dto.maxPlayers !== undefined) {
+      const maxPlayers = Number(dto.maxPlayers);
+      if (!Number.isInteger(maxPlayers) || maxPlayers < 2 || maxPlayers > 100) {
+        throw new BadRequestException('O limite de vagas deve ficar entre 2 e 100');
+      }
+      changes.maxPlayers = maxPlayers;
+    }
+    if (dto.tags !== undefined) changes.tags = normalizeTags(dto.tags);
+    if (dto.voiceUrl !== undefined) {
+      changes.voiceUrl = normalizeVoiceUrl(dto.voiceUrl);
+    }
+    return changes;
+  }
+
+  private async resolveInviteeIds(host: UserProfiles, profileIds: string[]) {
+    const uniqueIds = [...new Set(profileIds)].filter(
+      (profileId) => profileId && profileId !== host.$id,
+    );
+    const targets = await Promise.all(
+      uniqueIds.map((profileId) => this.getProfileById(profileId)),
+    );
+    const missingIndex = targets.findIndex((target) => !target);
+    if (missingIndex >= 0) {
       throw new BadRequestException(
-        'A data de início da Jogatina deve estar no futuro',
+        `Perfil convidado não encontrado: ${uniqueIds[missingIndex]}`,
+      );
+    }
+    return uniqueIds;
+  }
+
+  private async countConfirmed(sessionId: string, txId: string) {
+    const confirmed =
+      await this.appwrite.tablesDB.listRows<GameplaySessionParticipants>({
+        databaseId: GameplaySessionsService.DB_ID,
+        tableId: GameplaySessionsService.PARTICIPANTS_TABLE,
+        queries: [
+          Query.equal('sessionId', sessionId),
+          Query.equal('status', 'confirmed'),
+          Query.limit(1),
+        ],
+        transactionId: txId,
+      });
+    return confirmed.total;
+  }
+
+  /**
+   * Aviso de novo horário: no app para confirmados, convidados e pendentes;
+   * por e-mail para confirmados e convidados, que já contavam com a data.
+   */
+  private async notifyReschedule(
+    host: UserProfiles,
+    previous: GameplaySessions,
+    updated: GameplaySessions,
+  ) {
+    const related =
+      await this.appwrite.tablesDB.listRows<GameplaySessionParticipants>({
+        databaseId: GameplaySessionsService.DB_ID,
+        tableId: GameplaySessionsService.PARTICIPANTS_TABLE,
+        queries: [
+          Query.equal('sessionId', updated.$id),
+          Query.equal('status', ['confirmed', 'invited', 'pending']),
+          Query.limit(100),
+        ],
+      });
+    const when = formatSessionDateTime(updated.scheduledAt);
+    const before = formatSessionDateTime(previous.scheduledAt);
+    for (const participant of related.rows) {
+      if (participant.isHost || participant.profileId === host.$id) continue;
+      try {
+        await this.sessionNotifications.create({
+          recipientProfileId: participant.profileId,
+          senderProfileId: host.$id,
+          type: 'session_update',
+          title: 'Horário da Jogatina alterado',
+          body: `A Jogatina "${updated.title}" foi remarcada para ${when}.`,
+          entityId: updated.$id,
+        });
+      } catch (error) {
+        this.logger.error(
+          `Falha ao avisar ${participant.profileId} sobre o novo horário`,
+          error,
+        );
+      }
+      if (participant.status === 'pending') continue;
+      const target = await this.getProfileById(participant.profileId);
+      if (!target) continue;
+      await this.sendEmailToProfile(
+        target,
+        `[Zetho] Novo horário da Jogatina: ${updated.title}`,
+        this.emailTemplateService.renderSessionRescheduledEmail({
+          recipientName: target.gamertag,
+          sessionTitle: updated.title,
+          gameName: updated.gameName,
+          previousScheduledAt: before,
+          scheduledAt: when,
+        }),
       );
     }
   }
@@ -889,55 +1113,17 @@ export class GameplaySessionsService {
     }
   }
 
-  private async scheduleReminder(
-    profile: UserProfiles,
-    session: GameplaySessions,
-  ) {
-    if (new Date(session.scheduledAt) <= new Date()) return;
-    await this.sendEmailToProfile(
-      profile,
-      `[Zetho] Lembrete da Jogatina: ${session.title}`,
-      this.emailTemplateService.renderSessionStartReminderEmail({
-        recipientName: profile.gamertag,
-        sessionTitle: session.title,
-        gameName: session.gameName,
-        scheduledAt: session.scheduledAt,
-      }),
-      session.scheduledAt,
-    );
-  }
-
   private async sendEmailToProfile(
     target: UserProfiles,
     subject: string,
     htmlContent: string,
-    scheduledAt?: string,
   ) {
-    if (!target.userId) return;
-    try {
-      const validScheduledAt =
-        scheduledAt && new Date(scheduledAt) > new Date()
-          ? scheduledAt
-          : undefined;
-      await this.appwrite.messaging.createEmail(
-        ID.unique(),
-        subject,
-        htmlContent,
-        [],
-        [target.userId],
-        [],
-        [],
-        [],
-        [],
-        false,
-        true,
-        validScheduledAt,
-      );
-    } catch (error) {
-      this.logger.error(
-        `Falha ao enviar e-mail da Jogatina para ${target.$id}`,
-        error,
-      );
-    }
+    await sendGameplaySessionEmail(
+      this.appwrite,
+      this.logger,
+      target,
+      subject,
+      htmlContent,
+    );
   }
 }

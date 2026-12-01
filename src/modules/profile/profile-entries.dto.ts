@@ -35,3 +35,18 @@ export class ProfileEntriesQuery {
   @Max(Number.MAX_SAFE_INTEGER)
   offset = 0;
 }
+
+/** Diário público: zerados e iniciados em ordem cronológica, por mês. */
+export class ProfileDiaryQuery {
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit = 30;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(Number.MAX_SAFE_INTEGER)
+  offset = 0;
+}
