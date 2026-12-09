@@ -65,4 +65,10 @@ export class CreateGameplaySessionDto {
   @IsString({ each: true })
   @MaxLength(64, { each: true })
   tags?: string[];
+
+  /** Link https do canal de voz; visível só ao anfitrião e aos confirmados. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  voiceUrl?: string;
 }

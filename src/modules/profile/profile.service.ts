@@ -34,6 +34,22 @@ type RegisteredProfile = RegistrationProfile & {
   registration: { created: boolean; inviteAccepted: boolean };
 };
 
+/** Stable error codes let clients point the person to the field that needs fixing. */
+export type RegistrationErrorCode =
+  | 'REGISTRATION_INVITE_INVALID'
+  | 'REGISTRATION_INVITE_SELF'
+  | 'REGISTRATION_GAMERTAG_INVALID'
+  | 'REGISTRATION_EMAIL_REQUIRED';
+
+function registrationError(code: RegistrationErrorCode, message: string) {
+  return new BadRequestException({
+    statusCode: HttpStatus.BAD_REQUEST,
+    error: 'Bad Request',
+    code,
+    message,
+  });
+}
+
 type ProfileAuditTotals = {
   totalsCompleted: number;
   totalsBacklog: number;
@@ -138,11 +154,21 @@ export class ProfileService {
   ): Promise<RegisteredProfile> {
     if (typeof profileSharingAllowed !== 'boolean')
       throw new BadRequestException('Autorização inválida');
+    // The fingerprint derives from the email: an account without one (some
+    // social sign-ins) would collide with every other email-less account.
+    if (typeof user.email !== 'string' || !user.email.trim())
+      throw registrationError(
+        'REGISTRATION_EMAIL_REQUIRED',
+        'A conta precisa de um e-mail para criar o perfil',
+      );
     if (
       inviteCode !== undefined &&
       (typeof inviteCode !== 'string' || inviteCode.length > 64)
     )
-      throw new BadRequestException('Código de convite inválido');
+      throw registrationError(
+        'REGISTRATION_INVITE_INVALID',
+        'Código de convite inválido',
+      );
     await this.sharing.set(user.$id, profileSharingAllowed, 'registration');
     await this.founders.sync();
     const fingerprint = this.generateFingerprint(user.email);
@@ -189,7 +215,10 @@ export class ProfileService {
           typeof gamertag !== 'string' ||
           !/^[a-zA-Z0-9_]{3,128}$/.test(gamertag)
         )
-          throw new BadRequestException('Gamertag inválida');
+          throw registrationError(
+            'REGISTRATION_GAMERTAG_INVALID',
+            'Gamertag inválida',
+          );
         // Reject invalid/self/deleted invitations before persisting a profile or granting rewards.
         if (inviteCode?.trim())
           await this.resolveInviter(inviteCode.trim(), user.$id);
@@ -347,9 +376,13 @@ export class ProfileService {
     });
     const inviter = result.rows[0];
     if (!inviter?.userId || String(inviter.status) === 'pending_deletion')
-      throw new BadRequestException('Código de convite inválido');
+      throw registrationError(
+        'REGISTRATION_INVITE_INVALID',
+        'Código de convite inválido',
+      );
     if (inviter.userId === userId)
-      throw new BadRequestException(
+      throw registrationError(
+        'REGISTRATION_INVITE_SELF',
         'Não é possível utilizar o próprio código de convite',
       );
     return inviter;

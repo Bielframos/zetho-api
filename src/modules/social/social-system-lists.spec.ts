@@ -4,6 +4,7 @@ import { OutboxService } from 'src/infra/events/outbox.service';
 import { TimelineService } from 'src/system/dashboard/timeline.service';
 import { SocialService } from './social.service';
 import { SocialController } from './social.controller';
+import type { UserBlocksService } from '../safety/user-blocks.service';
 
 describe('System lists use the existing social writes', () => {
   function setup(status = 'draft') {
@@ -62,6 +63,9 @@ describe('System lists use the existing social writes', () => {
         processOutbox: jest.fn().mockResolvedValue(undefined),
       } as unknown as OutboxService,
       {} as TimelineService,
+      {
+        assertCanInteract: jest.fn().mockResolvedValue(undefined),
+      } as unknown as UserBlocksService,
     );
     return { service, db };
   }
@@ -136,6 +140,7 @@ describe('System lists use the existing social writes', () => {
       };
       const controller = new SocialController(
         service as unknown as SocialService,
+        {} as unknown as ConstructorParameters<typeof SocialController>[1],
       );
       const req = { user: { $id: 'user', labels: isAdmin ? ['admin'] : [] } };
       void controller.item(req, 'list', { gameId: 'game', orderKey: 'a' });

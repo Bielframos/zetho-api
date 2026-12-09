@@ -2,6 +2,13 @@ import { DashboardService } from './dashboard.service';
 import { DashboardListsService } from './dashboard-lists.service';
 import { DashboardEntrySocialService } from './dashboard-entry-social.service';
 import { DashboardProfilesService } from './dashboard-profiles.service';
+import { NO_HIDDEN_PROFILES } from 'src/modules/safety/user-blocks.service';
+
+const noBlocks = {
+  hiddenForUser: jest.fn().mockResolvedValue(NO_HIDDEN_PROFILES),
+  hiddenForProfile: jest.fn().mockResolvedValue(NO_HIDDEN_PROFILES),
+  assertCanInteract: jest.fn().mockResolvedValue(undefined),
+} as any;
 
 describe('DashboardService', () => {
   const makeService = (tablesDB: any) => {
@@ -13,8 +20,14 @@ describe('DashboardService', () => {
       {} as any,
       outbox as any,
       new DashboardListsService(appwrite as any, outbox as any, profiles),
-      new DashboardEntrySocialService(appwrite as any, outbox as any, profiles),
+      new DashboardEntrySocialService(
+        appwrite as any,
+        outbox as any,
+        profiles,
+        noBlocks,
+      ),
       profiles,
+      noBlocks,
     );
   };
 
@@ -35,8 +48,14 @@ describe('DashboardService', () => {
       { page } as any,
       outbox as any,
       new DashboardListsService(appwrite as any, outbox as any, profiles),
-      new DashboardEntrySocialService(appwrite as any, outbox as any, profiles),
+      new DashboardEntrySocialService(
+        appwrite as any,
+        outbox as any,
+        profiles,
+        noBlocks,
+      ),
       profiles,
+      noBlocks,
     );
     await expect(
       service.getPersonalFeed('viewer', 3, 12, 'connections', 'event-cursor'),

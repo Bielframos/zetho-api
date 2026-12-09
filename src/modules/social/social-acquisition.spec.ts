@@ -4,6 +4,7 @@ import type { TimelineService } from 'src/system/dashboard/timeline.service';
 import type { Appwrite } from 'src/infra/appwrite/appwrite.provider';
 import type { TransactionService } from 'src/infra/appwrite/transaction.service';
 import { SocialService } from './social.service';
+import type { UserBlocksService } from '../safety/user-blocks.service';
 
 type MockRow = { $id: string; [key: string]: unknown };
 type ReadArgs = { tableId: string; rowId: string };
@@ -58,6 +59,9 @@ describe('Acquisition persistence', () => {
       transactions as unknown as TransactionService,
       outbox as unknown as OutboxService,
       {} as TimelineService,
+      {
+        assertCanInteract: jest.fn().mockResolvedValue(undefined),
+      } as unknown as UserBlocksService,
     );
     return { service, db, rows, outbox, transactions };
   }

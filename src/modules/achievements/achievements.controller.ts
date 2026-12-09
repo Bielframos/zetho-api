@@ -15,11 +15,12 @@ import {
   UsePipes,
   ValidationPipe,
 } from '@nestjs/common';
-import { IsArray, IsIn } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn } from 'class-validator';
 import { AppwriteSessionGuard } from 'src/common/guards/session.guard';
 import { AchievementsService } from './achievements.service';
 class ShowcaseDto {
   @IsArray()
+  @ArrayMaxSize(4)
   @IsIn(['soulslike_3', 'reviews_5', 'sessions_3', 'founder'], { each: true })
   badges!: string[];
 }

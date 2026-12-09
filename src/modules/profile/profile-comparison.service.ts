@@ -86,21 +86,42 @@ export class ProfileComparisonService {
     const peerRatings = this.latest(
       [...this.latest(theirRatings).values()].filter(validRating),
     );
+    const commonIds = [...own.keys()].filter((id) => peer.has(id));
+    const ratedIds = [...ownRatings.keys()].filter((id) => peerRatings.has(id));
     const ids =
       query.view === 'common'
-        ? [...own.keys()].filter((id) => peer.has(id))
+        ? commonIds
         : query.view === 'opinions'
-          ? [...ownRatings.keys()].filter((id) => peerRatings.has(id))
+          ? ratedIds
           : [...peerRatings.keys()].filter((id) => !own.has(id));
-    const games: Row[] = [];
-    // Both enrichment and total use session-visible games; inaccessible catalog rows never leak.
-    for (let offset = 0; offset < ids.length; offset += 100) {
-      games.push(
+    const viewIds = new Set(ids);
+    // The summary also covers games outside the current view (one catalog read for all).
+    const lookup = [...new Set([...ids, ...commonIds, ...ratedIds])];
+    const visible: Row[] = [];
+    // Both enrichment and totals use session-visible games; inaccessible catalog rows never leak.
+    for (let offset = 0; offset < lookup.length; offset += 100) {
+      visible.push(
         ...(await this.rows(db, 'games', [
-          Query.equal('$id', ids.slice(offset, offset + 100)),
+          Query.equal('$id', lookup.slice(offset, offset + 100)),
         ])),
       );
     }
+    const visibleIds = new Set(visible.map((game) => game.$id));
+    const games = visible.filter((game) => viewIds.has(game.$id));
+    const visibleRated = ratedIds.filter((id) => visibleIds.has(id));
+    // Ingredients of the compatibility index (formula lives in the frontend).
+    const summary = {
+      myGames: own.size,
+      otherGames: peer.size,
+      commonGames: commonIds.filter((id) => visibleIds.has(id)).length,
+      commonRated: visibleRated.length,
+      ratingDifferenceSum: visibleRated.reduce(
+        (sum, id) =>
+          sum +
+          Math.abs(ownRatings.get(id)!.rating - peerRatings.get(id)!.rating),
+        0,
+      ),
+    };
     const rows = games.map((game) => {
       const myRating = ownRatings.get(game.$id)?.rating ?? null;
       const theirRating = peerRatings.get(game.$id)?.rating ?? null;
@@ -137,8 +158,13 @@ export class ProfileComparisonService {
       );
     });
     return {
-      me: { id: me.$id, gamertag: me.gamertag },
-      other: { id: other.$id, gamertag: other.gamertag },
+      me: { id: me.$id, gamertag: me.gamertag, avatarUrl: me.avatarUrl ?? null },
+      other: {
+        id: other.$id,
+        gamertag: other.gamertag,
+        avatarUrl: other.avatarUrl ?? null,
+      },
+      summary,
       total: rows.length,
       offset: query.offset,
       limit: query.limit,

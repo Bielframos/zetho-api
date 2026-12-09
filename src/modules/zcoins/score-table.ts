@@ -10,7 +10,6 @@ const SCORE_TABLE = {
     create_list: 2,
     add_game_to_list: 1,
     write_review: 5,
-    special_bonus: Infinity,
   },
   output: {},
 } as const;

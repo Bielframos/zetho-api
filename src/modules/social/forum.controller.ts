@@ -11,6 +11,10 @@ import {
 } from '@nestjs/common';
 import { OptionalAppwriteSessionGuard } from 'src/common/guards/optional-session.guard';
 import { ForumService } from './forum.service';
+import {
+  type HiddenProfiles,
+  UserBlocksService,
+} from '../safety/user-blocks.service';
 import { ForumPostsQueryDto, ForumRepliesQueryDto } from './social.dto';
 
 @Controller('forum')
@@ -22,48 +26,94 @@ import { ForumPostsQueryDto, ForumRepliesQueryDto } from './social.dto';
   }),
 )
 export class ForumController {
-  constructor(private readonly forum: ForumService) {}
+  constructor(
+    private readonly forum: ForumService,
+    private readonly blocks: UserBlocksService,
+  ) {}
+
+  /** Publicações e respostas de perfis bloqueados (nos dois sentidos) somem. */
+  private visible<T extends { author?: { $id?: string } | null }>(
+    items: T[],
+    hidden: HiddenProfiles,
+  ) {
+    return hidden.isEmpty
+      ? items
+      : items.filter((item) => !hidden.hidesProfile(item.author?.$id));
+  }
 
   @Get('posts')
   @Header('Cache-Control', 'private, no-store')
-  listPosts(@Req() req: any, @Query() query: ForumPostsQueryDto) {
-    return this.forum.listPosts({
-      page: query.page,
-      pageSize: query.pageSize,
-      gameId: query.gameId,
-      gameSlug: query.gameSlug,
-      sort: query.sort,
-      viewerUserId: req.user?.$id,
-    });
+  async listPosts(@Req() req: any, @Query() query: ForumPostsQueryDto) {
+    const [page, hidden] = await Promise.all([
+      this.forum.listPosts({
+        page: query.page,
+        pageSize: query.pageSize,
+        gameId: query.gameId,
+        gameSlug: query.gameSlug,
+        sort: query.sort,
+        viewerUserId: req.user?.$id,
+      }),
+      this.blocks.hiddenForUser(req.user?.$id),
+    ]);
+    return { ...page, items: this.visible(page.items, hidden) };
   }
 
   @Get('posts/:slugOrId')
   @Header('Cache-Control', 'private, no-store')
-  getPost(
+  async getPost(
     @Req() req: any,
     @Param('slugOrId') slugOrId: string,
     @Query('commentId') commentId?: string,
     @Query('sort') sort?: 'recent' | 'top',
   ) {
-    return this.forum.getPostBySlugOrId(slugOrId, {
-      commentId,
-      sort: sort === 'recent' ? 'recent' : 'top',
-      viewerUserId: req.user?.$id,
-    });
+    const [detail, hidden] = await Promise.all([
+      this.forum.getPostBySlugOrId(slugOrId, {
+        commentId,
+        sort: sort === 'recent' ? 'recent' : 'top',
+        viewerUserId: req.user?.$id,
+      }),
+      this.blocks.hiddenForUser(req.user?.$id),
+    ]);
+    if (hidden.isEmpty) return detail;
+    // A publicação aberta por link continua acessível; as respostas, não.
+    return {
+      ...detail,
+      replies: {
+        ...detail.replies,
+        items: this.visible(detail.replies.items, hidden),
+      },
+      focusedThread: detail.focusedThread
+        ? {
+            ...detail.focusedThread,
+            repliesByParent: Object.fromEntries(
+              Object.entries(detail.focusedThread.repliesByParent).map(
+                ([parentId, replies]) => [
+                  parentId,
+                  this.visible(replies, hidden),
+                ],
+              ),
+            ),
+          }
+        : null,
+    };
   }
 
   @Get('comments/:parentId/replies')
   @Header('Cache-Control', 'private, no-store')
-  getReplies(
+  async getReplies(
     @Req() req: any,
     @Param('parentId') parentId: string,
     @Query() query: ForumRepliesQueryDto,
   ) {
-    return this.forum.getReplies(parentId, {
-      page: query.page,
-      pageSize: query.pageSize,
-      sort: query.sort,
-      viewerUserId: req.user?.$id,
-    });
+    const [page, hidden] = await Promise.all([
+      this.forum.getReplies(parentId, {
+        page: query.page,
+        pageSize: query.pageSize,
+        sort: query.sort,
+        viewerUserId: req.user?.$id,
+      }),
+      this.blocks.hiddenForUser(req.user?.$id),
+    ]);
+    return { ...page, items: this.visible(page.items, hidden) };
   }
 }

@@ -9,6 +9,8 @@ import {
   Query,
   Req,
   UseGuards,
+  UsePipes,
+  ValidationPipe,
 } from '@nestjs/common';
 import { Models } from 'node-appwrite';
 import { AppwriteSessionGuard } from 'src/common/guards/session.guard';
@@ -18,6 +20,7 @@ import { InviteGameplaySessionDto } from './dto/invite-gameplay-session.dto';
 import { QueryGameplaySessionDto } from './dto/query-gameplay-session.dto';
 import { RespondGameplaySessionInvitationDto } from './dto/respond-gameplay-session-invitation.dto';
 import { UpdateGameplaySessionParticipantDto } from './dto/update-gameplay-session-participant.dto';
+import { UpdateGameplaySessionDto } from './dto/update-gameplay-session.dto';
 import { GameplaySessionsService } from './gameplay-sessions.service';
 
 interface RequestWithUser {
@@ -32,6 +35,7 @@ export class GameplaySessionsController {
 
   @Post()
   @UseGuards(AppwriteSessionGuard)
+  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
   async create(
     @Req() req: RequestWithUser,
     @Body() dto: CreateGameplaySessionDto,
@@ -41,11 +45,29 @@ export class GameplaySessionsController {
 
   @Get()
   @UseGuards(AppwriteSessionGuard)
+  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
   async list(
     @Req() req: RequestWithUser,
     @Query() query: QueryGameplaySessionDto,
   ) {
     return await this.gameplaySessionsService.listSessions(req.user.$id, query);
+  }
+
+  /**
+   * Próximas Jogatinas públicas (ex.: de um jogo), abertas a visitantes.
+   * Declarada antes de `public/:id` e `:id` para não ser capturada por elas.
+   */
+  @Get('public')
+  @UseGuards(OptionalAppwriteSessionGuard)
+  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
+  async listPublic(
+    @Req() req: { user: Models.User | null },
+    @Query() query: QueryGameplaySessionDto,
+  ) {
+    return await this.gameplaySessionsService.listPublicUpcoming(
+      req.user?.$id,
+      query,
+    );
   }
 
   /**
@@ -69,6 +91,22 @@ export class GameplaySessionsController {
   @UseGuards(AppwriteSessionGuard)
   async getOne(@Req() req: RequestWithUser, @Param('id') id: string) {
     return await this.gameplaySessionsService.getSessionById(req.user.$id, id);
+  }
+
+  /** Edição pelo anfitrião enquanto a Jogatina está agendada. */
+  @Patch(':id')
+  @UseGuards(AppwriteSessionGuard)
+  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
+  async update(
+    @Req() req: RequestWithUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateGameplaySessionDto,
+  ) {
+    return await this.gameplaySessionsService.updateSession(
+      req.user.$id,
+      id,
+      dto,
+    );
   }
 
   @Post(':id/join-requests')

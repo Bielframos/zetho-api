@@ -7,12 +7,17 @@ import { TimelineService } from '../src/system/dashboard/timeline.service';
 import { IGDBCoordinationService } from '../src/modules/igdb/igdb-coordination.service';
 import { GameService } from '../src/modules/game/game.service';
 import { DashboardService } from '../src/system/dashboard/dashboard.service';
+import { DashboardTrendingService } from '../src/system/dashboard/dashboard-trending.service';
 import { GameplaySessionsService } from '../src/modules/gameplay-sessions/gameplay-sessions.service';
 import { GameRecommenderService } from '../src/agents/game-recommender/game-recommender.service';
 import { EditorService } from '../src/agents/editor/editor.service';
 import { ZethoHandler } from '../src/modules/webhook/handlers/zetho.handler';
 import { ForumService } from '../src/modules/social/forum.service';
 import { SocialService } from '../src/modules/social/social.service';
+import { EntryDetailsService } from '../src/modules/social/entry-details.service';
+import { UserBlocksService } from '../src/modules/safety/user-blocks.service';
+import { ModerationService } from '../src/modules/safety/moderation.service';
+import { ContentReportsService } from '../src/modules/safety/content-reports.service';
 
 describe('Application module graph', () => {
   it('resolves domain orchestrators through the real module imports without external connections', async () => {
@@ -35,12 +40,17 @@ describe('Application module graph', () => {
     for (const service of [
       GameService,
       DashboardService,
+      DashboardTrendingService,
       GameplaySessionsService,
       GameRecommenderService,
       EditorService,
       ZethoHandler,
       SocialService,
       ForumService,
+      UserBlocksService,
+      ModerationService,
+      ContentReportsService,
+      EntryDetailsService,
     ]) {
       expect(module.get(service)).toBeInstanceOf(service);
     }

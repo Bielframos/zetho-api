@@ -6,6 +6,7 @@ import { Models, Query } from 'node-appwrite';
 import { Appwrite } from 'src/infra/appwrite/appwrite.provider';
 import type { UserProfiles } from 'src/infra/appwrite/appwrite';
 import { LoggerContextService } from 'src/common/observability/logger-context.service';
+import { RANKING_ACTIVITY_REASONS } from '../zcoins/zcoin-rewards';
 import {
   ConnectionCompletedGamesLeaderboardResponse,
   WeeklyZCoinsLeaderboardItem,
@@ -15,8 +16,9 @@ import {
 @Injectable()
 export class RankingService {
   private static readonly DB_ID = 'app';
+  // Chave nova ao mudar o critério, para não servir placares antigos do cache.
   private static readonly WEEKLY_CACHE_KEY =
-    'ranking:leaderboard:weekly:zcoins:top100';
+    'ranking:leaderboard:weekly:zcoins:activity:top100';
   private static readonly WEEKLY_CACHE_TTL_MS = 15 * 60 * 1000;
   private static readonly CONNECTIONS_CACHE_TTL_MS = 3 * 60 * 1000;
 
@@ -254,9 +256,11 @@ export class RankingService {
     let offset = 0;
 
     while (true) {
+      // Só atividade conta: bônus, insígnias, convites e reembolsos ficam de fora.
       const queries = [
         Query.limit(pageSize),
         Query.offset(offset),
+        Query.equal('reason', [...RANKING_ACTIVITY_REASONS]),
         Query.greaterThan('amount', 0),
         Query.greaterThanEqual('$createdAt', since),
         Query.select(['userId', 'amount']),
