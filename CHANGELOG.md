@@ -6,6 +6,12 @@ Seguindo o formato "Keep a Changelog" e o versionamento semântico.
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-09
+
+### Fixed
+
+- Refinado o filtro de reviews da comunidade.
+
 ## [0.19.0] - 2026-12-01
 
 ### Added

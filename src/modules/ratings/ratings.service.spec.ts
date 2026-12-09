@@ -61,7 +61,7 @@ describe('RatingsService.getRatingsFeed', () => {
       { del: jest.fn() } as any,
     );
 
-  it('paginates deterministically and hydrates games and authors in batches', async () => {
+  it('filters out ratings without content before paginating and hydrating the feed', async () => {
     const ratings = [
       {
         $id: 'rating-1',
@@ -69,6 +69,7 @@ describe('RatingsService.getRatingsFeed', () => {
         gameId: 'game-1',
         ownerFingerprint: 'fingerprint-1',
         rating: 4.5,
+        content: '<p>Ótima trilha sonora.</p>',
       },
       {
         $id: 'rating-2',
@@ -76,6 +77,7 @@ describe('RatingsService.getRatingsFeed', () => {
         gameId: 'missing-game',
         ownerFingerprint: 'missing-author',
         rating: 3,
+        content: '<p>Gostei do combate.</p>',
       },
     ];
     const listRows = jest.fn().mockImplementation(({ tableId }) => {
@@ -116,6 +118,8 @@ describe('RatingsService.getRatingsFeed', () => {
       databaseId: 'app',
       tableId: 'ratings',
       queries: [
+        Query.isNotNull('content'),
+        Query.notEqual('content', ''),
         Query.orderDesc('$createdAt'),
         Query.orderDesc('$id'),
         Query.limit(2),
@@ -177,6 +181,8 @@ describe('RatingsService.getRatingsFeed', () => {
       databaseId: 'app',
       tableId: 'ratings',
       queries: [
+        Query.isNotNull('content'),
+        Query.notEqual('content', ''),
         Query.orderDesc('$createdAt'),
         Query.orderDesc('$id'),
         Query.limit(50),

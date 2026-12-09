@@ -355,6 +355,8 @@ export class RatingsService {
       databaseId: RatingsService.DB_ID,
       tableId: RatingsService.TABLE_ID,
       queries: [
+        Query.isNotNull('content'),
+        Query.notEqual('content', ''),
         Query.orderDesc('$createdAt'),
         Query.orderDesc('$id'),
         Query.limit(safePageSize),
