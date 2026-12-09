@@ -19,7 +19,7 @@ import { AppwriteSessionGuard } from 'src/common/guards/session.guard';
 import { Models } from 'node-appwrite';
 import { Roles } from 'src/common/guards/roles.decorator';
 import { ProfileEntriesService } from './profile-entries.service';
-import { ProfileEntriesQuery } from './profile-entries.dto';
+import { ProfileDiaryQuery, ProfileEntriesQuery } from './profile-entries.dto';
 
 class ProfileSharingDto {
   @IsBoolean() allowed!: boolean;
@@ -47,6 +47,22 @@ export class ProfileController {
     query: ProfileEntriesQuery,
   ) {
     return this.profileEntries.list(fingerprint, query);
+  }
+
+  /** Diário público (sem anotações pessoais). */
+  @Get(':fingerprint/diary')
+  diary(
+    @Param('fingerprint') fingerprint: string,
+    @Query(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      }),
+    )
+    query: ProfileDiaryQuery,
+  ) {
+    return this.profileEntries.diary(fingerprint, query);
   }
 
   @Post()

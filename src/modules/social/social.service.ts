@@ -15,6 +15,7 @@ import { Appwrite } from 'src/infra/appwrite/appwrite.provider';
 import { TransactionService } from 'src/infra/appwrite/transaction.service';
 import { OutboxService } from 'src/infra/events/outbox.service';
 import { TimelineService } from 'src/system/dashboard/timeline.service';
+import { UserBlocksService } from '../safety/user-blocks.service';
 import crypto from 'node:crypto';
 import type {
   UserProfiles,
@@ -22,16 +23,19 @@ import type {
   ZEntriesReadOnly,
 } from 'src/infra/appwrite/appwrite';
 import { slugify } from 'src/common/utils/slugify';
+import { autoFillDiaryDates } from 'src/common/utils/entry-diary-date';
 import {
   extractPlainTextFromHtml,
   sanitizeRichTextHtml,
 } from 'src/common/utils/sanitize-rich-text';
 import {
   buildForumPostSlug,
-  MAX_FORUM_POST_CONTENT_LENGTH,
-  MAX_FORUM_REPLY_CONTENT_LENGTH,
+  forumContentLengthError,
   MAX_FORUM_REPLY_DEPTH,
 } from './forum.utils';
+import { normalizeListItemNote } from '../lists/list-item-note';
+import { NEW_FOLLOWER_NOTIFICATION } from '../notifications/notification-kinds';
+import { socialNotificationEvent } from '../notifications/social-notifications';
 
 @Injectable()
 export class SocialService {
@@ -40,6 +44,7 @@ export class SocialService {
     private readonly transactions: TransactionService,
     private readonly outbox: OutboxService,
     private readonly timeline: TimelineService,
+    private readonly blocks: UserBlocksService,
   ) {}
   private async run<T>(
     work: (ctx: { txId: string }) => Promise<T>,
@@ -242,6 +247,9 @@ export class SocialService {
                 'playedPlatform',
                 'playedPlatformId',
                 'playtimeMinutes',
+                'startedAt',
+                'finishedAt',
+                'replays',
               ] as const
             )
               .filter((key) => prior?.[key] !== undefined)
@@ -320,6 +328,9 @@ export class SocialService {
       'playedPlatformId',
       'completionType',
       'playtimeMinutes',
+      'startedAt',
+      'finishedAt',
+      'replays',
     ])
       if (clean[key] === undefined && prior?.[key] !== undefined)
         clean[key] = prior[key];
@@ -343,6 +354,10 @@ export class SocialService {
       clean.status = data.status === prior?.status ? null : data.status;
     if (clean.status === null) delete clean.status;
     if (clean.status !== 'completed') clean.completionType = null;
+    Object.assign(
+      clean,
+      autoFillDiaryDates(prior?.status, clean.status as string, clean),
+    );
     const id = ID.unique();
     try {
       const row = await this.run(async ({ txId }) => {
@@ -387,6 +402,12 @@ export class SocialService {
     const parent = parentId ? await this.row('game_comments', parentId) : null;
     if (parent && parent.gameId !== data.gameId)
       throw new BadRequestException('Resposta pertence a outro jogo');
+    if (parent)
+      await this.blocks.assertCanInteract(
+        profile.$id,
+        this.relationId(parent.userProfile),
+        'Não é possível responder a esta publicação.',
+      );
 
     const depth = parent ? (parent.depth ?? 0) + 1 : 0;
     if (depth > MAX_FORUM_REPLY_DEPTH)
@@ -404,11 +425,13 @@ export class SocialService {
           );
         title = trimmedTitle;
       }
-      if (sanitizedContent.length > MAX_FORUM_POST_CONTENT_LENGTH)
-        throw new BadRequestException('Publicação excede o tamanho máximo');
-    } else if (sanitizedContent.length > MAX_FORUM_REPLY_CONTENT_LENGTH) {
-      throw new BadRequestException('Resposta excede o tamanho máximo');
     }
+    const lengthError = forumContentLengthError(
+      sanitizedContent,
+      plainText,
+      !parent,
+    );
+    if (lengthError) throw new BadRequestException(lengthError);
 
     const id = ID.unique();
     const slug = !parent
@@ -520,11 +543,12 @@ export class SocialService {
       const sanitizedContent = sanitizeRichTextHtml(String(data.content));
       const plainText = extractPlainTextFromHtml(sanitizedContent);
       if (!plainText) throw new BadRequestException('Conteúdo inválido');
-      const maxLen = isRoot
-        ? MAX_FORUM_POST_CONTENT_LENGTH
-        : MAX_FORUM_REPLY_CONTENT_LENGTH;
-      if (sanitizedContent.length > maxLen)
-        throw new BadRequestException('Conteúdo excede o tamanho máximo');
+      const lengthError = forumContentLengthError(
+        sanitizedContent,
+        plainText,
+        isRoot,
+      );
+      if (lengthError) throw new BadRequestException(lengthError);
       patch.content = sanitizedContent;
     }
 
@@ -840,6 +864,42 @@ export class SocialService {
   async deleteList(userId: string, id: string, isAdmin = false) {
     const profile = await this.profile(userId);
     const row = await this.editableList(id, profile.fingerprint, isAdmin);
+    await this.destroyList(id, row, profile.$id, (txId) =>
+      this.editableList(id, profile.fingerprint, isAdmin, txId),
+    );
+    return { success: true };
+  }
+  /** Moderação: remove a lista de outra pessoa pela mesma rotina de exclusão. */
+  async deleteListAsModerator(id: string) {
+    const row = await this.row('lists', id);
+    if (isSystemList(row))
+      throw new BadRequestException(
+        'Listas oficiais são tratadas no painel de listas.',
+      );
+    const owners = await this.db.listRows<any>({
+      databaseId: 'app',
+      tableId: 'user_profiles',
+      queries: [
+        Query.equal('fingerprint', row.ownerFingerprint),
+        Query.limit(1),
+      ],
+    });
+    await this.destroyList(id, row, owners.rows[0]?.$id ?? '', (txId) =>
+      this.db.getRow<any>({
+        databaseId: 'app',
+        tableId: 'lists',
+        rowId: id,
+        transactionId: txId,
+      }),
+    );
+    return { success: true };
+  }
+  private async destroyList(
+    id: string,
+    row: any,
+    actorProfileId: string,
+    lock: (txId: string) => Promise<any>,
+  ) {
     const itemIds: string[] = [];
     let cursor: string | undefined;
     for (;;) {
@@ -858,12 +918,7 @@ export class SocialService {
       cursor = page.rows.at(-1).$id;
     }
     await this.run(async ({ txId }) => {
-      const lockedList = await this.editableList(
-        id,
-        profile.fingerprint,
-        isAdmin,
-        txId,
-      );
+      const lockedList = await lock(txId);
       if (isSystemList(lockedList))
         await this.db.updateRow({
           databaseId: 'app',
@@ -877,7 +932,7 @@ export class SocialService {
           type: 'SOCIAL_LIST_ITEMS_DELETED',
           payload: {
             itemIds: itemIds.slice(offset, offset + 50),
-            actorProfileId: profile.$id,
+            actorProfileId,
           },
         });
       await this.db.deleteRow({
@@ -888,7 +943,6 @@ export class SocialService {
       });
       await this.event(txId, 'lists', row, 'delete');
     });
-    return { success: true };
   }
   private relationId(value: any) {
     return typeof value === 'string' ? value : value?.$id;
@@ -1090,6 +1144,39 @@ export class SocialService {
       return row;
     });
   }
+  /**
+   * Nota pessoal do dono num item de lista pessoal. Grava só `note`: a ordem
+   * (`orderKey`) e os campos editoriais ficam intactos, e reordenar não toca
+   * na nota. Listas do sistema usam `reason` e não aceitam nota.
+   */
+  async updateItemNote(
+    userId: string,
+    listId: string,
+    id: string,
+    rawNote: unknown,
+  ) {
+    const profile = await this.profile(userId);
+    const note = normalizeListItemNote(rawNote);
+    if (isSystemList(await this.row('lists', listId)))
+      throw new BadRequestException(
+        'Listas oficiais usam a justificativa editorial, não notas pessoais.',
+      );
+    await this.editableList(listId, profile.fingerprint, false);
+    const item = await this.row('list_items', id);
+    if (this.relationId(item.list) !== listId) throw new ForbiddenException();
+    return this.run(async ({ txId }) => {
+      await this.editableList(listId, profile.fingerprint, false, txId);
+      const row = await this.db.updateRow<any>({
+        databaseId: 'app',
+        tableId: 'list_items',
+        rowId: id,
+        data: { note },
+        transactionId: txId,
+      });
+      await this.event(txId, 'list_items', row, 'update');
+      return row;
+    });
+  }
   async deleteItem(
     userId: string,
     listId: string,
@@ -1160,6 +1247,11 @@ export class SocialService {
     if (profile.$id === targetProfileId)
       throw new BadRequestException('Não é possível seguir a si mesmo');
     await this.row('user_profiles', targetProfileId);
+    await this.blocks.assertCanInteract(
+      profile.$id,
+      targetProfileId,
+      'Não foi possível seguir este perfil.',
+    );
     const existing = await this.db.listRows<any>({
       databaseId: 'app',
       tableId: 'connections',
@@ -1191,6 +1283,15 @@ export class SocialService {
           action: 'create',
         },
       });
+      // Aviso "começou a seguir você", entregue pelo outbox junto do commit.
+      await this.outbox.enqueue(
+        txId,
+        socialNotificationEvent({
+          type: NEW_FOLLOWER_NOTIFICATION,
+          actorProfileId: profile.$id,
+          entityId: targetProfileId,
+        }),
+      );
       return created;
     });
     await this.timeline.invalidate(userId);

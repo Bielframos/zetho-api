@@ -5,6 +5,12 @@ import {
 } from '@nestjs/common';
 import { ID, Models, Query } from 'node-appwrite';
 import { Appwrite } from 'src/infra/appwrite/appwrite.provider';
+import { UserBlocksService } from '../safety/user-blocks.service';
+import {
+  NOTIFICATION_RECEIPTS_TABLE,
+  notificationCategory,
+} from '../notifications/notification-kinds';
+import { isNotificationTypeAllowed } from '../notifications/notification-preferences';
 import type {
   GameplaySessionParticipants,
   Notifications,
@@ -26,24 +32,36 @@ export class GameplaySessionNotificationsService {
   private static readonly NOTIFICATIONS_TABLE = 'notifications';
   private static readonly PARTICIPANTS_TABLE = 'gameplay_session_participants';
 
-  constructor(private readonly appwrite: Appwrite) {}
+  constructor(
+    private readonly appwrite: Appwrite,
+    private readonly blocks: UserBlocksService,
+  ) {}
 
   async getForUser(userId: string) {
     const profile = await this.getProfileByUserId(userId);
-    const result = await this.appwrite.tablesDB.listRows<Notifications>({
-      databaseId: GameplaySessionNotificationsService.DB_ID,
-      tableId: GameplaySessionNotificationsService.NOTIFICATIONS_TABLE,
-      queries: [
-        Query.equal('recipientProfileId', profile.$id),
-        Query.orderDesc('$createdAt'),
-        Query.limit(50),
-      ],
-    });
+    const [result, hidden] = await Promise.all([
+      this.appwrite.tablesDB.listRows<Notifications>({
+        databaseId: GameplaySessionNotificationsService.DB_ID,
+        tableId: GameplaySessionNotificationsService.NOTIFICATIONS_TABLE,
+        queries: [
+          Query.equal('recipientProfileId', profile.$id),
+          Query.orderDesc('$createdAt'),
+          Query.limit(50),
+        ],
+      }),
+      this.blocks.hiddenForProfile(profile.$id),
+    ]);
+    // Avisos enviados por perfis bloqueados (nos dois sentidos) ficam fora da
+    // lista enquanto o bloqueio existir; desbloquear devolve os que restarem.
+    const visible = result.rows.filter(
+      (notification) => !hidden.hidesProfile(notification.senderProfileId),
+    );
 
     return {
       ...result,
+      total: result.total - (result.rows.length - visible.length),
       rows: await Promise.all(
-        result.rows.map(async (notification) => {
+        visible.map(async (notification) => {
           const [sender, targetUrl] = await Promise.all([
             this.getProfileById(notification.senderProfileId),
             this.getGameCommentTargetUrl(notification),
@@ -55,7 +73,10 @@ export class GameplaySessionNotificationsService {
           const participant =
             notification.entityId &&
             notification.type !== 'entry_comment' &&
-            notification.type !== 'game_comment'
+            notification.type !== 'game_comment' &&
+            notification.type !== 'badge_unlocked' &&
+            notificationCategory(notification.type) !== 'social' &&
+            notificationCategory(notification.type) !== 'releases'
               ? await this.findParticipant(
                   notification.entityId,
                   relatedProfileId,
@@ -66,7 +87,11 @@ export class GameplaySessionNotificationsService {
             senderProfile: this.publicProfile(sender),
             participantId: participant?.$id,
             actionStatus: participant?.status,
-            targetUrl,
+            // Avisos novos gravam o destino; respostas no fórum o calculam.
+            targetUrl:
+              targetUrl ??
+              (notification as { targetUrl?: string | null }).targetUrl ??
+              undefined,
           };
         }),
       ),
@@ -109,11 +134,42 @@ export class GameplaySessionNotificationsService {
     });
   }
 
-  async create(data: SessionNotificationInput) {
+  /**
+   * `options.rowId` permite um id determinístico como chave de idempotência
+   * (lembretes): repetir a entrega falha com 409 em vez de duplicar o aviso.
+   */
+  async create(
+    data: SessionNotificationInput,
+    options?: { rowId?: string },
+  ): Promise<Notifications | null> {
+    // Preferência "Jogatinas no app" (convites sempre chegam: pedem resposta).
+    if (
+      !(await isNotificationTypeAllowed(
+        this.appwrite.tablesDB,
+        data.recipientProfileId,
+        data.type,
+        'inApp',
+      ))
+    ) {
+      // Com id determinístico, o marcador mantém o contrato do 409: repetir
+      // a entrega não reenvia o e-mail que vem depois do aviso.
+      if (options?.rowId)
+        await this.appwrite.tablesDB.createRow({
+          databaseId: GameplaySessionNotificationsService.DB_ID,
+          tableId: NOTIFICATION_RECEIPTS_TABLE,
+          rowId: options.rowId,
+          data: {
+            kind: data.type,
+            recipientProfileId: data.recipientProfileId,
+            entityId: data.entityId,
+          },
+        });
+      return null;
+    }
     return await this.appwrite.tablesDB.createRow<Notifications>({
       databaseId: GameplaySessionNotificationsService.DB_ID,
       tableId: GameplaySessionNotificationsService.NOTIFICATIONS_TABLE,
-      rowId: ID.unique(),
+      rowId: options?.rowId ?? ID.unique(),
       data: { ...data, read: false },
     });
   }

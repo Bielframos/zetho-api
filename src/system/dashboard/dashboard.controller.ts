@@ -155,16 +155,19 @@ export class DashboardController {
   @Get('dashboard/entries/:entryId/comments')
   @UseGuards(AppwriteSessionGuard)
   getEntryComments(
+    @Req() req: any,
     @Param('entryId') entryId: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
     @Query('parentId') parentId?: string,
   ) {
+    const user = req.user as Models.User;
     return this.dashboardService.getEntryComments(
       entryId,
       page ? parseInt(page, 10) : 1,
       pageSize ? parseInt(pageSize, 10) : 20,
       parentId,
+      user.$id,
     );
   }
 

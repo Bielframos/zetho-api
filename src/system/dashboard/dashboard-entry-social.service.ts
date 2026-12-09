@@ -7,6 +7,13 @@ import {
 import { ID, Models, Query } from 'node-appwrite';
 import { Appwrite } from 'src/infra/appwrite/appwrite.provider';
 import { OutboxService } from 'src/infra/events/outbox.service';
+import { UserBlocksService } from 'src/modules/safety/user-blocks.service';
+import {
+  ENTRY_LIKE_NOTIFICATION,
+  type SocialNotificationType,
+} from 'src/modules/notifications/notification-kinds';
+import { socialNotificationEvent } from 'src/modules/notifications/social-notifications';
+import { isNotificationAllowed } from 'src/modules/notifications/notification-preferences';
 import {
   DashboardProfilesService,
   type ProfileSummary,
@@ -28,6 +35,7 @@ export class DashboardEntrySocialService {
     private readonly appwrite: Appwrite,
     private readonly outbox: OutboxService,
     private readonly profiles: DashboardProfilesService,
+    private readonly blocks: UserBlocksService,
   ) {}
 
   async toggleEntryLike(userId: string, entryId: string) {
@@ -62,6 +70,7 @@ export class DashboardEntrySocialService {
         entry.likeCount,
         1,
       );
+      await this.notifySocial(ENTRY_LIKE_NOTIFICATION, profile.$id, entryId);
       return this.entrySocialState(updated, true);
     }
 
@@ -85,8 +94,12 @@ export class DashboardEntrySocialService {
     page = 1,
     pageSize = 20,
     parentId?: string,
+    viewerUserId?: string,
   ) {
-    const entry = await this.getEntryById(entryId);
+    const [entry, hidden] = await Promise.all([
+      this.getEntryById(entryId),
+      this.blocks.hiddenForUser(viewerUserId),
+    ]);
     this.assertFeedEntry(entry);
     const safePage = Math.max(1, Number.isFinite(page) ? page : 1);
     const safePageSize = Math.max(
@@ -115,10 +128,13 @@ export class DashboardEntrySocialService {
     );
 
     return {
-      items: result.rows.map((comment) => ({
-        ...comment,
-        userProfile: profileMap.get(comment.profileId) ?? null,
-      })),
+      // Comentários de perfis bloqueados (nos dois sentidos) não chegam ao leitor.
+      items: result.rows
+        .filter((comment) => !hidden.hidesProfile(comment.profileId))
+        .map((comment) => ({
+          ...comment,
+          userProfile: profileMap.get(comment.profileId) ?? null,
+        })),
       total: result.total,
       hasMore: safePage * safePageSize < result.total,
     };
@@ -154,6 +170,16 @@ export class DashboardEntrySocialService {
         throw new BadRequestException('Limite de respostas atingido');
       }
     }
+    // Bloqueio em qualquer sentido impede comentar no registro ou responder.
+    const [owner] = await this.profiles.byFingerprints([
+      entry.ownerFingerprint,
+    ]);
+    for (const target of [owner?.$id, parent?.profileId])
+      await this.blocks.assertCanInteract(
+        profile.$id,
+        target,
+        'Não é possível comentar neste registro.',
+      );
 
     const comment = await this.appwrite.tablesDB.createRow<any>({
       databaseId: DashboardEntrySocialService.DB_ID,
@@ -186,7 +212,7 @@ export class DashboardEntrySocialService {
       );
     }
 
-    await this.notifyEntryOwner(entry, profile, content);
+    await this.notifyEntryOwner(owner, entry, profile, content);
     return { ...comment, userProfile: profile };
   }
 
@@ -312,17 +338,41 @@ export class DashboardEntrySocialService {
     return descendants;
   }
 
+  /**
+   * Aviso social (curtida) pelo outbox. A curtida já foi gravada: se o
+   * enfileiramento falhar, a interação segue valendo e só o aviso se perde.
+   */
+  private async notifySocial(
+    type: SocialNotificationType,
+    actorProfileId: string,
+    entityId: string,
+  ) {
+    await this.outbox
+      .enqueueImmediate(
+        socialNotificationEvent({ type, actorProfileId, entityId }),
+      )
+      .catch(() => undefined);
+  }
+
   private async notifyEntryOwner(
+    owner: ProfileSummary | undefined,
     entry: any,
     sender: ProfileSummary,
     content: string,
   ) {
-    const [owner] = await this.profiles.byFingerprints([
-      entry.ownerFingerprint,
-    ]);
     if (!owner || owner.$id === sender.$id) return;
 
     try {
+      // Preferência "Social no app" do dono do registro.
+      if (
+        !(await isNotificationAllowed(
+          this.appwrite.tablesDB,
+          owner.$id,
+          'social',
+          'inApp',
+        ))
+      )
+        return;
       await this.appwrite.tablesDB.createRow({
         databaseId: DashboardEntrySocialService.DB_ID,
         tableId: 'notifications',

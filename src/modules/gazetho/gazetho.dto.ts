@@ -163,6 +163,12 @@ export class PublicNewsDto {
   @MaxLength(96)
   gameId?: string;
 
+  /** Tag exata, como aparece na notícia (`posts.tags`, até 48 caracteres). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(48)
+  tag?: string;
+
   @IsOptional()
   @Type(() => Number)
   @IsInt()
